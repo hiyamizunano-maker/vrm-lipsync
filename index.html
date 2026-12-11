@@ -1,0 +1,2571 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>VRMリップシンク</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; background: #171226; color: #f3efff;
+    font-family: "Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+  }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; touch-action: none; cursor: grab; }
+  #stage canvas:active { cursor: grabbing; }
+
+  /* ---------- top-left status ---------- */
+  #hud {
+    position: fixed; top: 14px; left: 14px; z-index: 5; pointer-events: none;
+    display: flex; flex-direction: column; gap: 8px; max-width: min(78vw, 360px);
+  }
+  #hud .title {
+    font-size: 20px; font-weight: 800; letter-spacing: .04em; line-height: 1.2;
+    text-shadow: 0 2px 14px rgba(10,6,30,.65);
+  }
+  #hud .title small { display:block; font-size: 11.5px; font-weight: 500; color:#e2d9ff; letter-spacing:.08em; margin-top:2px; text-shadow: 0 1px 8px rgba(10,6,30,.9), 0 0 3px rgba(10,6,30,.9); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+    background: rgba(24,17,48,.72); border: 1px solid rgba(190,170,255,.35);
+    border-radius: 999px; padding: 6px 13px; font-size: 12.5px; font-weight: 700;
+    backdrop-filter: blur(8px);
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #8d7fc0; flex: none; }
+  .dot.on { background: #7be8a8; box-shadow: 0 0 10px #7be8a8; }
+  #meterWrap {
+    background: rgba(24,17,48,.72); border: 1px solid rgba(190,170,255,.35);
+    border-radius: 14px; padding: 9px 13px 11px; backdrop-filter: blur(8px); width: 240px; max-width: 70vw;
+  }
+  #meterWrap .lbl { display:flex; justify-content: space-between; font-size: 11px; font-weight:700; color:#cfc4f5; letter-spacing:.06em; margin-bottom:6px;}
+  #meter { height: 10px; border-radius: 6px; background: rgba(255,255,255,.13); overflow: hidden; position: relative; }
+  #meterFill { height: 100%; width: 0%; border-radius: 6px; background: linear-gradient(90deg,#9d8cff,#ff9ecb); transition: width 40ms linear; }
+  #meterThresh { position:absolute; top:-2px; bottom:-2px; width:2px; background:#ffe28a; border-radius:2px; }
+
+  /* ---------- control panel ---------- */
+  #panel {
+    position: fixed; z-index: 6; top: 14px; right: 14px; width: 318px;
+    max-height: calc(100dvh - 28px - max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    overflow-y: auto; overscroll-behavior: contain;
+    background: rgba(27,19,54,.86); border: 1px solid rgba(190,170,255,.32);
+    border-radius: 20px; padding: 16px 16px 12px; backdrop-filter: blur(14px);
+    box-shadow: 0 18px 50px rgba(5,2,20,.5);
+    scrollbar-width: thin; scrollbar-color: #6b5aa8 transparent;
+  }
+  #panel h2 { font-size: 12px; letter-spacing: .14em; color: #b7a6ee; margin: 16px 0 8px; font-weight: 800; }
+  #panel h2:first-child { margin-top: 0; }
+  .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+  /* two audio sources side by side: mic / file */
+  .srcgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .srcgrid button { min-height: 56px; padding: 8px 4px; font-size: 13.5px; line-height: 1.4; white-space: nowrap; }
+  .srcgrid button .sub { display: block; font-size: 10px; font-weight: 700; opacity: .75; margin-top: 2px; }
+  button {
+    font: inherit; font-weight: 700; font-size: 13.5px; color: #f3efff;
+    background: rgba(157,140,255,.16); border: 1px solid rgba(190,170,255,.45);
+    border-radius: 13px; padding: 10px 12px; min-height: 42px; cursor: pointer;
+    transition: background .15s, border-color .15s, transform .1s;
+  }
+  button:hover { background: rgba(157,140,255,.30); }
+  button:active { transform: scale(.97); }
+  button.primary { background: linear-gradient(135deg,#8b6ff0,#d96fb8); border-color: transparent; color:#fff; }
+  button.primary:hover { filter: brightness(1.1); }
+  button.active { background: #7be8a8; border-color: transparent; color: #123524; }
+  button.danger { background: rgba(255,120,150,.16); border-color: rgba(255,150,175,.5); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #ff9ecb; outline-offset: 2px; }
+  .grow { flex: 1 1 auto; }
+  .note { font-size: 11.5px; line-height: 1.65; color: #c9bdf2; margin: 8px 2px 0; }
+  .note b { color: #ffe28a; font-weight: 700; }
+  /* persistent audio error detail (name + message per attempt) */
+  #audioErr {
+    display: none; margin-top: 10px; border-radius: 13px; padding: 10px 12px;
+    font-size: 12px; line-height: 1.65; word-break: break-word;
+    background: rgba(255,120,150,.14); border: 1px solid rgba(255,150,175,.55); color: #ffe3ec;
+  }
+  #audioErr.show { display: block; }
+  #audioErr.warn { background: rgba(255,226,138,.12); border-color: rgba(255,226,138,.55); color: #fff3cf; }
+  #audioErr .ae-title { font-weight: 800; margin-bottom: 4px; }
+  #audioErr .ae-line { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11.5px; }
+  #audioErr .ae-hint { margin-top: 6px; opacity: .92; }
+  #modelName { font-size: 12.5px; font-weight: 700; word-break: break-all; margin-top: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .chip { font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+          background: rgba(123,232,168,.15); color: #9df0c0; border: 1px solid rgba(123,232,168,.4); }
+  .chip.ng { background: rgba(255,255,255,.06); color: #9a8cc4; border-color: rgba(255,255,255,.14); }
+
+  .slider { margin: 10px 0 2px; }
+  .slider .row { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 2px; }
+  .slider .val { color: #ff9ecb; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; height: 36px; margin: 0; accent-color: #c084fc; cursor: pointer; background: transparent; }
+  .switchrow { display: flex; gap: 8px; margin-top: 10px; }
+  .switchrow button { flex: 1; font-size: 12.5px; padding: 8px 6px; }
+  .switchrow button[aria-pressed="true"] { background: rgba(157,140,255,.42); border-color: #c9b8ff; }
+  .switchrow button[aria-pressed="false"] { opacity: .55; }
+
+  .camgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .camgrid button { min-height: 48px; padding: 8px 4px; font-size: 14px; white-space: nowrap; }
+  .camgrid button.sel { background: linear-gradient(135deg,#8b6ff0,#d96fb8); border-color: transparent; color: #fff; }
+  .exprgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
+  .exprgrid button { display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 8px 2px 7px; font-size: 14px; min-height: 52px; white-space: nowrap; }
+  .exprgrid kbd { font: inherit; font-size: 10px; font-weight: 800; line-height: 1;
+    background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35);
+    border-bottom-width: 2px; border-radius: 5px; padding: 2px 7px; }
+  .exprgrid button.sel { background: linear-gradient(135deg,#8b6ff0,#d96fb8); border-color: transparent; color: #fff; }
+  .exprgrid button.ng { opacity: .42; }
+  .exprgrid button .nglbl { font-size: 9.5px; font-weight: 700; color: #ffb7c9; }
+  .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sw { width: 44px; height: 44px; border-radius: 13px; padding: 0; border: 2px solid rgba(255,255,255,.25); }
+  .sw.sel { border-color: #ff9ecb; box-shadow: 0 0 0 2px rgba(255,158,203,.45); }
+  .sw span { display:block; font-size: 9px; font-weight:800; text-shadow: 0 1px 4px rgba(0,0,0,.7); color:#fff; }
+  #audioFile { width: 100%; margin-top: 10px; display: none; height: 40px; }
+  details { margin-top: 14px; border-top: 1px solid rgba(190,170,255,.22); padding-top: 10px; }
+  summary { font-size: 12.5px; font-weight: 800; color: #cfc4f5; cursor: pointer; min-height: 32px; display:flex; align-items:center; }
+  details ol, details ul { margin: 6px 0 8px; padding-left: 1.3em; font-size: 12px; line-height: 1.75; color: #d8cff8; }
+
+  #toast {
+    position: fixed; z-index: 9; left: 50%; bottom: calc(22px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    transform: translateX(-50%) translateY(16px); opacity: 0; pointer-events: none;
+    background: rgba(30,20,60,.94); border: 1px solid rgba(255,158,203,.55); color: #ffe9f4;
+    font-size: 13px; font-weight: 700; line-height: 1.6; text-align: center;
+    padding: 11px 18px; border-radius: 15px; max-width: min(92vw, 520px);
+    transition: opacity .25s, transform .25s;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #dropOverlay {
+    position: fixed; inset: 0; z-index: 10; display: none; place-items: center;
+    background: rgba(40,26,86,.72); backdrop-filter: blur(3px);
+    font-size: clamp(18px, 4vw, 28px); font-weight: 800; letter-spacing: .06em;
+    border: 4px dashed rgba(255,158,203,.8); margin: 14px; border-radius: 26px; pointer-events: none;
+  }
+  #dropOverlay.show { display: grid; }
+
+  #showUi {
+    position: fixed; z-index: 8; right: 14px;
+    bottom: calc(14px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    display: none; opacity: .35; font-size: 12px; padding: 8px 13px; min-height: 38px;
+  }
+  #showUi:hover { opacity: 1; }
+  body.ui-hidden #panel, body.ui-hidden #hud { display: none; }
+  body.ui-hidden #showUi { display: block; }
+
+  #errbox {
+    position: fixed; z-index: 20; left: 12px; right: 12px; top: 12px; display: none;
+    background: #5b1630; color: #ffe3ec; border-radius: 14px; padding: 12px 16px;
+    font-size: 13px; font-weight: 700; line-height: 1.6; word-break: break-all;
+  }
+
+  @media (max-width: 760px) {
+    #hud { top: 10px; left: 10px; }
+    #hud .title { font-size: 16px; }
+    #meterWrap { width: 180px; }
+    #panel {
+      top: auto; right: 8px; left: 8px; width: auto;
+      bottom: calc(8px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+      max-height: 46dvh; border-radius: 18px; padding: 13px 14px 10px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #meterFill, #toast, button { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div id="stage" aria-label="VRMモデル表示エリア"></div>
+<div id="errbox" role="alert"></div>
+
+<header id="hud">
+  <div class="title">VRMリップシンク<small>音がしてる間だけ、口が動きます</small></div>
+  <span class="pill"><span class="dot" id="statusDot"></span><span id="statusText">読み込み中…</span></span>
+  <span class="pill" id="emotionPill">表情：通常（1）</span>
+  <div id="meterWrap" aria-hidden="true">
+    <div class="lbl"><span>音量</span><span id="vowelLbl">母音 ―</span><span id="mouthPct">口 0%</span></div>
+    <div id="meter"><div id="meterFill"></div><div id="meterThresh"></div></div>
+  </div>
+</header>
+
+<aside id="panel">
+  <h2>モデル</h2>
+  <div class="btnrow">
+    <button id="pickVrm" class="primary grow">VRMファイルを選ぶ</button>
+    <button id="flipBtn" title="モデルの前後が逆だったら押してください">向き反転</button>
+  </div>
+  <input type="file" id="vrmInput" accept=".vrm,.glb" hidden>
+  <div id="modelName">デフォルトモデルを読み込み中…</div>
+  <div class="chips" id="exprChips"></div>
+  <p class="note">VRM・VRMA・音声・背景画像はこの画面に<b>ドラッグ＆ドロップ</b>でも読み込めます。すべてこのブラウザ内だけで処理され、外部に送信されません。</p>
+
+  <h2>音声入力</h2>
+  <div class="srcgrid">
+    <button id="micBtn">🎙 マイク<span class="sub">自分の声（既定デバイス）</span></button>
+    <button id="fileBtn">🎵 音声ファイル<span class="sub">再生して使う</span></button>
+  </div>
+  <div id="audioErr" role="alert"></div>
+  <div class="btnrow" style="margin-top:8px">
+    <button id="testBtn" class="grow" aria-pressed="false">♪ テスト音</button>
+    <button id="stopBtn" class="danger" disabled>停止</button>
+  </div>
+  <input type="file" id="audioInput" accept="audio/*" hidden>
+  <audio id="audioFile" controls></audio>
+  <p class="note">マイクはPCの既定の入力デバイスを使います。読み上げ音声などは「音声ファイル」で読み込んで再生してください。テスト音は「テスト音」ボタンを押した時だけ鳴り、あ・い・う・え・おを順に発音して口の形が変わるか確認できます。マイク／音声ファイルを選ぶと自動で止まります。現在の入力は左上の表示で確認できます。</p>
+  <p class="note">マイクに接続できない時は、<b>条件なし</b>でもう一度自動で試します。それでも失敗した時は、エラーの名前と内容がこの欄の上に表示されます。</p>
+
+  <h2>カメラ</h2>
+  <div class="camgrid" id="camPresets" role="group" aria-label="カメラの画角">
+    <button data-cam="full" class="sel" aria-pressed="true">全身</button>
+    <button data-cam="upper" aria-pressed="false">上半身</button>
+    <button data-cam="face" aria-pressed="false">顔アップ</button>
+  </div>
+  <div class="slider">
+    <div class="row"><label for="zoom">ズーム</label><span class="val" id="zoomVal">100%</span></div>
+    <input type="range" id="zoom" min="40" max="250" value="100">
+  </div>
+  <p class="note" style="margin-top:0">「顔アップ」で口の動きが見やすくなります。ズームはホイール／ピンチでも調整でき、スライダーに反映されます。モデルはドラッグで回転できます。</p>
+
+  <h2>表情（キー操作）</h2>
+  <div class="exprgrid" id="exprKeys"></div>
+  <p class="note">1〜5キー（ボタンでも可）で通常・喜・怒・哀・楽が切り替わります。「なし」はそのモデルに入っていない表情です。口の形は音声から母音（あ・い・う・え・お）を推定して動きます。</p>
+
+  <h2>モーション（VRMA）</h2>
+  <div class="btnrow">
+    <button id="pickVrma" class="grow">VRMAファイルを選ぶ</button>
+  </div>
+  <input type="file" id="vrmaInput" accept=".vrma" hidden>
+  <div id="motionName" class="note" style="margin-top:6px">モーション未読み込み（先にVRMを読み込んでください）</div>
+  <div class="btnrow" style="margin-top:8px">
+    <button id="motionPlay" class="primary grow" disabled>▶ 再生</button>
+    <button id="motionStop" disabled>■ 停止</button>
+    <button id="motionLoop" aria-pressed="true">ループ</button>
+  </div>
+  <div id="motionProgWrap" aria-hidden="true" style="height:8px;border-radius:5px;background:rgba(255,255,255,.13);overflow:hidden;margin-top:10px">
+    <div id="motionProg" style="height:100%;width:0%;background:linear-gradient(90deg,#9d8cff,#ff9ecb)"></div>
+  </div>
+  <div class="slider">
+    <div class="row"><label for="motionSpeed">再生速度</label><span class="val" id="motionSpeedVal"></span></div>
+    <input type="range" id="motionSpeed" min="25" max="200" value="100">
+  </div>
+  <p class="note">VRMAの表情トラックも再生されます。口はリップシンクが優先されます。</p>
+
+  <h2>口・視線の調整</h2>
+  <div class="slider">
+    <div class="row"><label for="sens">感度（小さい音でも反応）</label><span class="val" id="sensVal"></span></div>
+    <input type="range" id="sens" min="0" max="100" value="72">
+  </div>
+  <p class="note" style="margin-top:0">右に寄せるほど小さい音で反応し、口も大きく開きます。周りの音でも口が動いてしまう時や、音声ファイルで口が開きっぱなしになる時は下げてください。</p>
+  <div class="slider">
+    <div class="row"><label for="gain">口の開き具合</label><span class="val" id="gainVal"></span></div>
+    <input type="range" id="gain" min="20" max="140" value="95">
+  </div>
+  <div class="slider">
+    <div class="row"><label for="smooth">なめらかさ</label><span class="val" id="smoothVal"></span></div>
+    <input type="range" id="smooth" min="0" max="100" value="35">
+  </div>
+  <div class="slider">
+    <div class="row"><label for="manual">手動で口を開く（確認用）</label><span class="val" id="manualVal"></span></div>
+    <input type="range" id="manual" min="0" max="100" value="0">
+  </div>
+  <div class="slider">
+    <div class="row"><label for="gaze">視線の動きの大きさ</label><span class="val" id="gazeVal"></span></div>
+    <input type="range" id="gaze" min="0" max="100" value="35">
+  </div>
+  <div class="slider">
+    <div class="row"><label for="blinkAmt">まばたきの大きさ（強さ）</label><span class="val" id="blinkAmtVal"></span></div>
+    <input type="range" id="blinkAmt" min="0" max="110" value="100">
+  </div>
+  <p class="note" style="margin-top:0">目の細いモデルでまぶたが下がりすぎる時は小さくしてください。100％が通常の閉じ具合で、110％まで強くできます。</p>
+  <div class="switchrow">
+    <button id="blinkTgl" aria-pressed="true">まばたき</button>
+    <button id="idleTgl" aria-pressed="true">ゆらゆら</button>
+    <button id="vowelTgl" aria-pressed="true">母音推定</button>
+  </div>
+
+  <h2>背景（OBS取り込み用）</h2>
+  <div class="swatches" id="bgSwatches">
+    <button class="sw sel" data-bg="studio" style="background:linear-gradient(160deg,#3b2a6e,#1c1338)" aria-label="背景：スタジオ"><span>通常</span></button>
+    <button class="sw" data-bg="green" style="background:#00b140" aria-label="背景：グリーン"><span>緑</span></button>
+    <button class="sw" data-bg="blue" style="background:#0047bb" aria-label="背景：ブルー"><span>青</span></button>
+    <button class="sw" data-bg="black" style="background:#000" aria-label="背景：黒"><span>黒</span></button>
+    <button class="sw" data-bg="white" style="background:#fff" aria-label="背景：白"><span>白</span></button>
+    <button class="sw" data-bg="pink" style="background:#ffb7d9" aria-label="背景：ピンク"><span>桃</span></button>
+    <button class="sw" data-bg="image" id="bgImgSwatch" style="background:linear-gradient(150deg,#7ab8ff 0 55%,#8fe3c0 55%)" aria-label="背景：アップロード画像"><span>画像</span></button>
+  </div>
+  <div class="btnrow" style="margin-top:8px">
+    <button id="bgImgBtn" class="grow">🖼 背景画像を選ぶ</button>
+  </div>
+  <input type="file" id="bgImgInput" accept="image/*" hidden>
+  <div class="switchrow">
+    <button id="starTgl" aria-pressed="true">☆ 星の飾り：表示中（Sキー）</button>
+  </div>
+  <div class="btnrow" style="margin-top:10px">
+    <button id="camReset" class="grow">カメラを戻す</button>
+    <button id="hideUi" class="grow">UIを隠す（H）</button>
+    <button id="fullBtn" class="grow">全画面（F）</button>
+  </div>
+  <details>
+    <summary>使い方・OBSへの取り込み</summary>
+    <ol>
+      <li>「VRMファイルを選ぶ」から自分のVRM（0.x／1.0）を読み込む</li>
+      <li>音声入力を選ぶ。自分の声なら「マイク」、読み上げ音声などは「音声ファイル」で読み込んで再生する</li>
+      <li>音量メーターの黄色い線が反応ライン。感度スライダーで調整</li>
+    </ol>
+    <ul>
+      <li>OBSではこのウィンドウを「ウィンドウキャプチャ」で取り込み、「UIを隠す」でパネルを消すとそのまま使えます</li>
+      <li>背景を緑にしてOBSのクロマキーをかけると、モデルだけ切り抜けます</li>
+      <li>カメラの画角は「全身／上半身／顔アップ」ボタンで切り替え、ズームスライダー（またはホイール／ピンチ）で寄り具合を微調整できます</li>
+      <li>口の形は音量だけでなく、音の周波数の傾向から母音（あ・い・う・え・お）を推定して寄せます。左上のメーターに推定中の母音が出ます</li>
+      <li>口が動かないVRMは、表情（あ／aa）が入っていない可能性があります。読み込み後のチップ表示で確認できます</li>
+      <li>背景画像を選ぶとモデルの後ろに表示されます。音声ファイルは再生中そのままリップシンクに反応します</li>
+      <li>キー操作：数字キー＝表情、H＝UI表示切り替え、F＝全画面、S＝星の飾りの表示切り替え</li>
+    </ul>
+    <p class="note">使用ライブラリ：three.js／@pixiv/three-vrm（いずれもMITライセンス）。VRMのMToonマテリアルはthree-vrmで描画しています。起動時に表示されるデフォルトモデルは姫夜水なののモデルです。</p>
+  </details>
+</aside>
+
+<button id="showUi">UIを表示（H）</button>
+<div id="toast" role="status"></div>
+<div id="dropOverlay">ここにVRMをドロップ</div>
+
+<script>
+"use strict";
+function start(){
+var errbox = document.getElementById('errbox');
+window.addEventListener('error', function(e){
+  errbox.style.display = 'block';
+  errbox.textContent = 'エラー: ' + (e.message || e.type);
+});
+function $(id){ return document.getElementById(id); }
+var toastTimer = null;
+function toast(msg, ms){
+  var t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.classList.remove('show'); }, ms || 3600);
+}
+
+/* ================= state ================= */
+var S = {
+  mouth: 0,          // smoothed 0..1.4
+  level: 0,          // raw rms display 0..1
+  vowels: { aa: 1, ih: 0, ou: 0, ee: 0, oh: 0 }, // estimated vowel weights
+  vowelName: 'aa',
+  manualMode: false,
+  blink: 0,
+  blinkOn: true, idleOn: true, vowelOn: true,
+  sens: 72, gain: 95, smooth: 35, manual: 0,
+  gaze: 35,          // gaze movement size, % of the original amplitude
+  blinkAmt: 100,     // blink strength, % (0..110; 100 = full close as authored)
+  audioKind: null,   // 'mic' | 'file' | 'test'
+  bg: 'studio',
+  camPreset: 'full',  // 'full' | 'upper' | 'face' (demo starts full-body;
+                      // loading a VRM switches to upper, as before)
+  zoom: 100,          // % relative to the current preset's distance
+  starsOn: true,     // floating star/ball decorations in the studio set
+  flipped: false
+};
+/* Sensitivity drives both ends of the reaction, on a log scale:
+   threshold = rms where the mouth starts moving,
+   ceiling   = rms where the mouth is fully open.
+   Raising sens lowers both, so a quiet voice not only crosses the
+   line sooner but also opens the mouth further. The range is wide:
+   at 0 only a loud voice reacts (0.10 -> 0.35), at the default 72 a
+   small voice is enough (0.0019 -> 0.062), and at 100 even a whisper
+   or a very quiet recording moves the mouth (0.0004 -> 0.032). */
+function threshold(){ // sens 0..100 -> rms threshold (log)
+  return Math.pow(10, -1.0 - (S.sens/100)*2.4); // 0.10 .. 0.00040
+}
+function ceiling(){ // sens 0..100 -> rms for a fully open mouth (log)
+  return Math.pow(10, -0.45 - (S.sens/100)*1.05); // 0.35 .. 0.032
+}
+/* Meter is log-scaled so small sounds are visible on it at all;
+   the yellow line marks threshold() on the same scale. */
+function meterPct(rms){
+  var lo = Math.log10(0.0003), hi = Math.log10(0.25);
+  if (!(rms > 0)) return 0;
+  return Math.max(0, Math.min(100, (Math.log10(rms) - lo) / (hi - lo) * 100));
+}
+
+/* ================= three scene ================= */
+var stage = $('stage');
+var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setClearColor(0x241a47, 1);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+/* No tone mapping: MToon colors are authored to be shown as-is, and a
+   filmic curve (ACES) desaturates pastel hair/clothes toward white.
+   Output stays sRGB so texture colors come through unchanged. */
+renderer.toneMapping = THREE.NoToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.appendChild(renderer.domElement);
+
+var scene = new THREE.Scene();
+scene.background = new THREE.Color(0x241a47);
+scene.fog = new THREE.Fog(0x241a47, 9, 20);
+
+var camera = new THREE.PerspectiveCamera(32, 1, 0.05, 60);
+var cam = { az: 0.26, pol: 1.34, dist: 4.7, target: new THREE.Vector3(0, 0.84, 0),
+            defAz: 0.26, defPol: 1.34,
+            baseDist: 4.7,   // distance at zoom 100% for the current preset
+            anim: null,      // in-flight preset transition, if any
+            /* measured model bounds + head position; demo penguin values
+               until a VRM is loaded and frameModel() re-measures */
+            model: { h: 1.63, top: 1.62, bottom: 0, cx: 0, cz: 0, depth: 1.18,
+                     head: new THREE.Vector3(0, 1.08, 0.05) } };
+function aspectFactor(){
+  var a = window.innerWidth / Math.max(1, window.innerHeight);
+  return a >= 1 ? 1 : Math.min(1.85, 0.94 / Math.sqrt(a));
+}
+function applyCam(){
+  var sp = Math.sin(cam.pol), y = Math.cos(cam.pol);
+  camera.position.set(
+    cam.target.x + cam.dist * sp * Math.sin(cam.az),
+    cam.target.y + cam.dist * y,
+    cam.target.z + cam.dist * sp * Math.cos(cam.az));
+  camera.lookAt(cam.target);
+}
+
+var hemi = new THREE.HemisphereLight(0xdcd2ff, 0x3a2a5e, 0.75);
+scene.add(hemi);
+var key = new THREE.DirectionalLight(0xfff2e0, 1.9);
+key.position.set(2.4, 3.6, 3.2);
+key.castShadow = true;
+key.shadow.mapSize.set(1024, 1024);
+key.shadow.camera.left = -2; key.shadow.camera.right = 2;
+key.shadow.camera.top = 3; key.shadow.camera.bottom = -1;
+key.shadow.radius = 4;
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.025;
+scene.add(key);
+var rim = new THREE.DirectionalLight(0xff9ecb, 0.95);
+rim.position.set(-3, 2.2, -2.6);
+scene.add(rim);
+var fill = new THREE.DirectionalLight(0x9db8ff, 0.5);
+fill.position.set(-2.6, 1.2, 3);
+scene.add(fill);
+
+/* Two lighting rigs.
+   MToon (three-vrm) adds, per directional light,
+   lightColor * intensity / PI * (litColor or shadeColor): the facing
+   only chooses lit vs shade, it does not dim the light. So the sum of
+   directional intensities must stay near PI or every light-colored
+   texture blows out to white, and a back rim light washes the front
+   with shade color. The VRM rig therefore uses one near-white key at
+   ~PI, a whisper of fill/hemisphere, and no rim light, which renders
+   lit areas at almost exactly the authored texture color.
+   The demo penguin is MeshStandardMaterial (normal dotNL falloff),
+   so it keeps a softer multi-light rig. */
+function applyLighting(forVrm){
+  if (forVrm){
+    hemi.intensity = 0.30;
+    key.intensity = Math.PI * 0.94;
+    key.color.set(0xfff8f0);
+    rim.intensity = 0;
+    fill.intensity = 0.30;
+  } else {
+    hemi.intensity = 0.75;
+    key.intensity = 1.9;
+    key.color.set(0xfff2e0);
+    rim.intensity = 0.95;
+    fill.intensity = 0.5;
+  }
+}
+applyLighting(false);
+
+/* studio set: floor + floating stars (hidden in chroma modes) */
+var studioSet = new THREE.Group();
+scene.add(studioSet);
+var floor = new THREE.Mesh(
+  new THREE.CircleGeometry(4.2, 48),
+  new THREE.MeshStandardMaterial({ color: 0x372a63, roughness: 0.95, metalness: 0 }));
+floor.rotation.x = -Math.PI/2; floor.receiveShadow = true;
+studioSet.add(floor);
+var rug = new THREE.Mesh(
+  new THREE.CircleGeometry(1.05, 48),
+  new THREE.MeshStandardMaterial({ color: 0x54418f, roughness: 1 }));
+rug.rotation.x = -Math.PI/2; rug.position.y = 0.005; rug.receiveShadow = true;
+studioSet.add(rug);
+
+function starGeo(r){
+  var shape = new THREE.Shape();
+  for (var i = 0; i < 10; i++){
+    var rad = (i % 2 === 0) ? r : r * 0.45;
+    var a = (i / 10) * Math.PI * 2 - Math.PI/2;
+    var x = Math.cos(a) * rad, y = Math.sin(a) * rad;
+    if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+  }
+  shape.closePath();
+  return new THREE.ExtrudeGeometry(shape, { depth: r*0.35, bevelEnabled: true, bevelThickness: r*0.12, bevelSize: r*0.1, bevelSegments: 2 });
+}
+var floaters = [];
+var floaterCols = [0xffd97a, 0xff9ecb, 0x9db8ff, 0xb7a6ee, 0x8fe3c0];
+for (var fi = 0; fi < 14; fi++){
+  var isStar = fi % 2 === 0;
+  var m = new THREE.Mesh(
+    isStar ? starGeo(0.07 + Math.random()*0.06) : new THREE.SphereGeometry(0.035 + Math.random()*0.04, 20, 16),
+    new THREE.MeshStandardMaterial({ color: floaterCols[fi % floaterCols.length], roughness: 0.35,
+      emissive: floaterCols[fi % floaterCols.length], emissiveIntensity: 0.28 }));
+  m.position.set((Math.random()*2 - 1) * 3.1, 0.4 + Math.random()*2.2, -0.9 - Math.random()*2.0);
+  m.userData = { y0: m.position.y, ph: Math.random()*Math.PI*2, sp: 0.5 + Math.random()*0.8 };
+  studioSet.add(m); floaters.push(m);
+}
+
+/* ================= demo model (penguin maid) ================= */
+function mat(color, rough){ return new THREE.MeshStandardMaterial({ color: color, roughness: rough == null ? 0.62 : rough, metalness: 0 }); }
+function ball(r, color, sx, sy, sz){
+  var m = new THREE.Mesh(new THREE.SphereGeometry(r, 36, 28), mat(color));
+  m.scale.set(sx||1, sy||1, sz||1); m.castShadow = true;
+  return m;
+}
+var demo = new THREE.Group();
+var demoParts = {};
+(function buildDemo(){
+  var body = ball(0.56, 0xb3a1e6, 1, 1.14, 0.92); body.position.y = 0.66; demo.add(body);
+  var belly = ball(0.43, 0xffffff, 0.84, 1.04, 0.52); belly.position.set(0, 0.55, 0.315); demo.add(belly);
+  var face = ball(0.36, 0xffffff, 1.02, 0.84, 0.55); face.position.set(0, 1.06, 0.30); demo.add(face);
+  demoParts.body = body;
+
+  [-1, 1].forEach(function(s){
+    var eye = ball(0.058, 0x2a2140, 1, 1.25, 0.6); eye.position.set(0.165*s, 1.13, 0.505); demo.add(eye);
+    var hi = ball(0.02, 0xffffff, 1, 1, 0.5); hi.position.set(0.165*s + 0.018, 1.165, 0.545); hi.castShadow = false; demo.add(hi);
+    var blush = ball(0.062, 0xffb0c8, 1.25, 0.62, 0.35); blush.position.set(0.27*s, 0.99, 0.45); blush.castShadow = false; demo.add(blush);
+    if (s < 0) demoParts.blushL = blush; else demoParts.blushR = blush;
+    var wing = ball(0.30, 0xa28bd9, 0.42, 1.05, 0.62);
+    wing.position.set(0.56*s, 0.72, 0.02); wing.rotation.z = 0.5*s; demo.add(wing);
+    if (s < 0) demoParts.wingL = wing; else demoParts.wingR = wing;
+    var foot = ball(0.13, 0xf2a65a, 1.15, 0.42, 1.5); foot.position.set(0.21*s, 0.045, 0.34); demo.add(foot);
+    if (s < 0){ demoParts.eyeL = eye; demoParts.hiL = hi; } else { demoParts.eyeR = eye; demoParts.hiR = hi; }
+  });
+
+  var mouthIn = ball(0.07, 0x7a2f47, 1.1, 0.8, 0.55); mouthIn.position.set(0, 0.95, 0.475); demo.add(mouthIn);
+  demoParts.mouthIn = mouthIn;
+  var beakMat = mat(0xf6b26b, 0.5);
+  var beakUp = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.24, 24), beakMat);
+  beakUp.scale.set(1.12, 1, 0.78); beakUp.rotation.x = Math.PI/2 + 0.30;
+  beakUp.position.set(0, 1.0, 0.545); beakUp.castShadow = true; demo.add(beakUp);
+  var beakPivot = new THREE.Group(); beakPivot.position.set(0, 0.95, 0.47); demo.add(beakPivot);
+  var beakLo = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.19, 24), beakMat);
+  beakLo.scale.set(1.2, 1, 0.65); beakLo.rotation.x = Math.PI/2 - 0.18;
+  beakLo.position.set(0, -0.015, 0.085); beakLo.castShadow = true; beakPivot.add(beakLo);
+  demoParts.beakPivot = beakPivot;
+
+  /* maid headband: arc + frills + bow */
+  var band = new THREE.Mesh(new THREE.TorusGeometry(0.385, 0.045, 14, 40, Math.PI), mat(0xffffff, 0.8));
+  band.position.set(0, 1.17, 0.03); band.rotation.z = 0; band.rotation.y = 0; band.castShadow = true;
+  demo.add(band);
+  for (var i = 0; i <= 8; i++){
+    var a = (i/8) * Math.PI;
+    var frill = ball(0.062, 0xffffff, 1, 1, 0.7);
+    frill.position.set(Math.cos(a)*0.385, 1.17 + Math.sin(a)*0.385, 0.07);
+    demo.add(frill);
+  }
+  var bow = new THREE.Group(); bow.position.set(0.34, 1.43, 0.14); bow.scale.setScalar(0.85); bow.rotation.z = -0.4; demo.add(bow);
+  [-1,1].forEach(function(s){
+    var loop = ball(0.09, 0xff8fb8, 1.35, 0.75, 0.5);
+    loop.position.x = 0.095*s; loop.rotation.z = 0.45*s; bow.add(loop);
+  });
+  var knot = ball(0.05, 0xff6fa5, 1, 1, 0.8); bow.add(knot);
+})();
+scene.add(demo);
+/* hidden until needed: the bundled default VRM loads on startup, and
+   the demo penguin only appears if that load fails */
+demo.visible = false;
+
+/* ================= VRM handling ================= */
+var vrmRoot = null;          // THREE.Group wrapping loaded model
+var currentVrm = null;       // @pixiv/three-vrm instance (MToon materials etc.)
+var expressions = {};        // name -> [{mesh, index, weight}]
+var bones = {};              // head/neck/spine -> {node, baseQ}
+var modelKind = 'demo';      // 'demo' | 'vrm0' | 'vrm1' | 'glb'
+
+function setChips(list){
+  var wrap = $('exprChips'); wrap.innerHTML = '';
+  list.forEach(function(c){
+    var s = document.createElement('span');
+    s.className = 'chip' + (c.ok ? '' : ' ng');
+    s.textContent = c.text || (c.label + (c.ok ? ' ✓' : ' なし'));
+    wrap.appendChild(s);
+  });
+}
+setChips([{label:'あ（口）', ok:true},{label:'まばたき', ok:true}]);
+
+function collectMeshes(obj, out){
+  out = out || [];
+  obj.traverse(function(o){
+    if (o.isMesh && o.morphTargetInfluences && o.morphTargetInfluences.length) out.push(o);
+  });
+  return out;
+}
+
+function parseExpressions(gltf){
+  var json = gltf.parser.json;
+  var ext = json.extensions || {};
+  var expr = {}, kind = 'glb';
+  var jobs = [];
+
+  function addBind(name, meshObj, index, weight){
+    collectMeshes(meshObj).forEach(function(mesh){
+      if (index < mesh.morphTargetInfluences.length){
+        (expr[name] = expr[name] || []).push({ mesh: mesh, index: index, weight: weight });
+      }
+    });
+  }
+
+  if (ext.VRMC_vrm){
+    kind = 'vrm1';
+    var ex = ext.VRMC_vrm.expressions || {};
+    ['preset','custom'].forEach(function(group){
+      var table = ex[group] || {};
+      Object.keys(table).forEach(function(name){
+        (table[name].morphTargetBinds || []).forEach(function(b){
+          jobs.push(gltf.parser.getDependency('node', b.node).then(function(node){
+            addBind(name.toLowerCase(), node, b.index, b.weight == null ? 1 : b.weight);
+          }));
+        });
+      });
+    });
+    var hb = (ext.VRMC_vrm.humanoid || {}).humanBones || {};
+    Object.keys(hb).forEach(function(bn){
+      if (hb[bn] && hb[bn].node != null) jobs.push(gltf.parser.getDependency('node', hb[bn].node).then(function(node){
+        bones[bn] = { node: node, baseQ: node.quaternion.clone(),
+                      restQ: node.quaternion.clone(), restPos: node.position.clone() };
+      }));
+    });
+  } else if (ext.VRM){
+    kind = 'vrm0';
+    var groups = ((ext.VRM.blendShapeMaster || {}).blendShapeGroups) || [];
+    groups.forEach(function(g){
+      var name = (g.presetName && g.presetName !== 'unknown') ? g.presetName : (g.name || '');
+      name = name.toLowerCase();
+      (g.binds || []).forEach(function(b){
+        jobs.push(gltf.parser.getDependency('mesh', b.mesh).then(function(meshObj){
+          addBind(name, meshObj, b.index, (b.weight == null ? 100 : b.weight) / 100);
+        }));
+      });
+    });
+    var hb0 = ((ext.VRM.humanoid || {}).humanBones) || [];
+    hb0.forEach(function(h){
+      if (h.bone && h.node != null){
+        jobs.push(gltf.parser.getDependency('node', h.node).then(function(node){
+          bones[h.bone] = { node: node, baseQ: node.quaternion.clone(),
+                            restQ: node.quaternion.clone(), restPos: node.position.clone() };
+        }));
+      }
+    });
+  }
+
+  return Promise.all(jobs).then(function(){
+    /* Normalize expression names to the VRM 1.0 preset spelling
+       (VRM 0.x uses a/i/u/e/o, joy/sorrow/fun, blink_l/blink_r).
+       The old names are merged into the canonical ones and then
+       dropped: keeping both spellings as separate entries pointing
+       at the same morph made applyExpressions() overwrite the morph
+       with whichever entry came last, so the a/i/u/e/o and
+       fun/joy/sorrow buttons silently did nothing. */
+    var alias = { a:'aa', i:'ih', u:'ou', e:'ee', o:'oh',
+                  joy:'happy', sorrow:'sad', fun:'relaxed',
+                  blink_l:'blinkleft', blink_r:'blinkright' };
+    var normalized = {};
+    Object.keys(expr).forEach(function(name){
+      var target = alias[name] || name;
+      var list = normalized[target] || (normalized[target] = []);
+      expr[name].forEach(function(b){
+        var dup = list.some(function(x){ return x.mesh === b.mesh && x.index === b.index; });
+        if (!dup) list.push(b);
+      });
+    });
+    expr = normalized;
+    /* fallback: search morph target names */
+    if (!expr.aa){
+      var found = {};
+      collectMeshes(gltf.scene).forEach(function(mesh){
+        var dict = mesh.morphTargetDictionary || {};
+        Object.keys(dict).forEach(function(mname){
+          var low = mname.toLowerCase();
+          var key = null;
+          if (/(^|[._-])(aa|a|mouth_?open|open|あ)([._-]|$)/.test(low)) key = 'aa';
+          else if (/(^|[._-])(ih|i|い)([._-]|$)/.test(low)) key = 'ih';
+          else if (/(^|[._-])(ou|u|う)([._-]|$)/.test(low)) key = 'ou';
+          else if (/(^|[._-])(ee|e|え)([._-]|$)/.test(low)) key = 'ee';
+          else if (/(^|[._-])(oh|o|お)([._-]|$)/.test(low)) key = 'oh';
+          else if (/blink/.test(low) && !/left|right|_l|_r/.test(low)) key = 'blink';
+          if (key) (found[key] = found[key] || []).push({ mesh: mesh, index: dict[mname], weight: 1 });
+        });
+      });
+      Object.keys(found).forEach(function(k){ if (!expr[k]) expr[k] = found[k]; });
+    }
+    return { expr: expr, kind: kind };
+  });
+}
+
+/* ---- camera framing presets: 全身 / 上半身 / 顔アップ ----
+   Distances are multiples of the measured model height h at FOV 32
+   (visible height at distance d is ~0.57d): full fits the whole body
+   with margin, upper matches the framing this tool always used on
+   load, face puts the head bone's position center-frame. The head
+   bone (not the bounding-box top) anchors upper/face so a tall hat
+   does not push the face out of frame. Narrow screens pull back via
+   aspectFactor, but less for the face, which is narrow anyway. */
+function presetFraming(name){
+  var m = cam.model, h = m.h, target, dist, aspectExp;
+  if (name === 'full'){
+    target = new THREE.Vector3(m.cx, m.bottom + h*0.50, m.cz);
+    /* 2.35h, not the bare fit (~1.75h): the camera looks slightly
+       down and feet/hat brims sit closer than the target plane, so
+       the bare fit crops them */
+    dist = h * 2.35; aspectExp = 1;
+  } else if (name === 'face'){
+    target = new THREE.Vector3(m.head.x, m.head.y + h*0.02, m.head.z);
+    /* a deep model (the demo penguin, a big hat brim) puts its face
+       surface well in front of the head bone; keep the camera clear
+       of it instead of inside the face */
+    dist = Math.max(h * 0.42, (m.depth || 0) * 1.3); aspectExp = 0.4;
+  } else { /* upper */
+    target = new THREE.Vector3(m.head.x,
+      Math.max(m.top - h*0.30, m.head.y - h*0.17), (m.head.z + m.cz) / 2);
+    dist = h * 1.05; aspectExp = 0.85;
+  }
+  dist *= Math.pow(aspectFactor(), aspectExp);
+  /* On phones the panel covers the bottom ~46% of the screen, so the
+     subject has to live in the top half: pull back a little and aim
+     low enough that the preset's subject centers around a quarter
+     down the screen instead of behind the panel. */
+  if (window.innerWidth < 760){
+    dist *= 1.15;
+    target.y -= dist * 0.14;
+  }
+  return { target: target, dist: dist };
+}
+function syncCamUi(){
+  document.querySelectorAll('#camPresets [data-cam]').forEach(function(b){
+    var sel = b.getAttribute('data-cam') === S.camPreset;
+    b.classList.toggle('sel', sel);
+    b.setAttribute('aria-pressed', String(sel));
+  });
+  $('zoom').value = Math.round(S.zoom);
+  $('zoomVal').textContent = Math.round(S.zoom) + '%';
+}
+/* Stop a preset transition where it is, keeping the current target;
+   the zoom % is re-derived so slider/wheel stay consistent. */
+function cancelCamAnim(){
+  if (!cam.anim) return;
+  cam.anim = null;
+  S.zoom = Math.max(40, Math.min(250, cam.baseDist * 100 / cam.dist));
+  syncCamUi();
+}
+function setZoom(z){
+  cancelCamAnim();
+  S.zoom = Math.max(40, Math.min(250, z));
+  cam.dist = cam.baseDist * 100 / S.zoom;
+  syncCamUi();
+}
+function applyCamPreset(name, opts){
+  opts = opts || {};
+  S.camPreset = name;
+  cam.framedAspect = window.innerWidth / Math.max(1, window.innerHeight);
+  var framing = presetFraming(name);
+  cam.baseDist = framing.dist;
+  S.zoom = 100;
+  if (opts.resetAngle){ cam.az = cam.defAz; cam.pol = cam.defPol; }
+  var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (opts.instant || reducedMotion){
+    cam.anim = null;
+    cam.target.copy(framing.target);
+    cam.dist = framing.dist;
+  } else {
+    cam.anim = {
+      fromTarget: cam.target.clone(), toTarget: framing.target,
+      fromDist: cam.dist, toDist: framing.dist,
+      start: performance.now() / 1000, dur: 0.55
+    };
+  }
+  syncCamUi();
+}
+function updateCamAnim(now){
+  if (!cam.anim) return;
+  var p = Math.min(1, (now - cam.anim.start) / cam.anim.dur);
+  var e = p < 0.5 ? 2*p*p : 1 - Math.pow(-2*p + 2, 2) / 2; /* easeInOutQuad */
+  cam.target.lerpVectors(cam.anim.fromTarget, cam.anim.toTarget, e);
+  cam.dist = Math.exp(cam.anim.fromDist > 0 && cam.anim.toDist > 0
+    ? Math.log(cam.anim.fromDist) + (Math.log(cam.anim.toDist) - Math.log(cam.anim.fromDist)) * e
+    : cam.anim.toDist);
+  if (p >= 1) cam.anim = null;
+}
+function frameModel(root){
+  var box = new THREE.Box3().setFromObject(root);
+  var center = box.getCenter(new THREE.Vector3());
+  var h = Math.max(box.max.y - box.min.y, 0.5);
+  /* head bone anchors the face/upper presets; fall back to an estimate
+     from the bounds when the rig has no head bone or it sits somewhere
+     implausible */
+  var head = new THREE.Vector3(center.x, box.max.y - h*0.12, center.z);
+  if (bones.head){
+    scene.updateMatrixWorld(true);
+    var hp = bones.head.node.getWorldPosition(new THREE.Vector3());
+    if (hp.y > box.min.y + h*0.55 && hp.y < box.max.y + h*0.05) head.copy(hp);
+  }
+  cam.model = { h: h, top: box.max.y, bottom: box.min.y,
+                cx: center.x, cz: center.z,
+                depth: box.max.z - box.min.z, head: head };
+  cam.defAz = 0.18; cam.defPol = 1.38;
+  /* a freshly loaded model starts at upper-body framing from the
+     default angle, as it always has; presets switch from there */
+  applyCamPreset('upper', { instant: true, resetAngle: true });
+  key.shadow.camera.left = -h; key.shadow.camera.right = h;
+  key.shadow.camera.top = h*1.6; key.shadow.camera.bottom = -0.2;
+  key.shadow.camera.updateProjectionMatrix();
+}
+function resetCam(){
+  applyCamPreset(S.camPreset, { instant: true, resetAngle: true });
+}
+
+/* ---- texture loading rescue ----
+   Stock GLTFLoader turns embedded images into Blob URLs and fetch()es
+   them back. In sandboxed iframes / strict CSP pages that fetch can be
+   blocked, every texture silently becomes null, and the model renders
+   as flat baseColorFactor only: white hair/clothes with only the
+   tinted parts (ribbon, hat band) showing color. So decode the image
+   bytes directly instead: no Blob URL, no fetch. The declared
+   mimeType is not trusted either (some editors mislabel WebP/JPEG
+   bytes as PNG), the magic bytes decide, and createImageBitmap
+   failures fall back to an <img> decode. Failures are counted and
+   surfaced in the UI instead of silently whitening the model. */
+var textureStats = { total: 0, ok: 0, failed: [] };
+
+function sniffImageMime(bytes){
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+  if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return 'image/avif';
+  if (bytes.length >= 12 && bytes[0] === 0xab && bytes[1] === 0x4b && bytes[2] === 0x54 && bytes[3] === 0x58) return 'image/ktx2';
+  return null;
+}
+
+function decodeImageElement(src){
+  return new Promise(function(resolve, reject){
+    var img = new Image();
+    img.onload = function(){ resolve(img); };
+    img.onerror = function(){ reject(new Error('画像をデコードできませんでした')); };
+    img.src = src;
+  });
+}
+function decodeImageBlob(blob){
+  function viaImg(){
+    var url = URL.createObjectURL(blob);
+    return decodeImageElement(url).then(function(img){
+      URL.revokeObjectURL(url);
+      return img;
+    }, function(err){
+      URL.revokeObjectURL(url);
+      throw err;
+    });
+  }
+  if (window.createImageBitmap){
+    return createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+      .catch(function(){ return createImageBitmap(blob); })
+      .catch(viaImg);
+  }
+  return viaImg();
+}
+/* Very large textures can fail to decode/upload on modest GPUs;
+   cap at 4096 so the color at least shows. */
+function maybeDownscale(image){
+  var w = image.width || 0, h = image.height || 0, MAX = 4096;
+  if (w <= MAX && h <= MAX) return Promise.resolve(image);
+  var scale = MAX / Math.max(w, h);
+  var nw = Math.max(1, Math.round(w * scale)), nh = Math.max(1, Math.round(h * scale));
+  if (window.createImageBitmap && window.ImageBitmap && image instanceof ImageBitmap){
+    return createImageBitmap(image, { resizeWidth: nw, resizeHeight: nh, resizeQuality: 'high' })
+      .then(function(bmp){ if (image.close) image.close(); return bmp; })
+      .catch(function(){ return image; });
+  }
+  try {
+    var c = document.createElement('canvas');
+    c.width = nw; c.height = nh;
+    c.getContext('2d').drawImage(image, 0, 0, nw, nh);
+    return Promise.resolve(c);
+  } catch (e) {
+    return Promise.resolve(image);
+  }
+}
+
+function loadImageDef(parser, imageDef){
+  if (imageDef.bufferView != null){
+    return parser.getDependency('bufferView', imageDef.bufferView).then(function(data){
+      var mime = sniffImageMime(new Uint8Array(data)) || imageDef.mimeType || 'image/png';
+      if (mime === 'image/ktx2') throw new Error('KTX2（basis）形式のテクスチャ');
+      return decodeImageBlob(new Blob([data], { type: mime })).then(maybeDownscale);
+    });
+  }
+  if (imageDef.uri){
+    if (/^data:/.test(imageDef.uri)) return decodeImageElement(imageDef.uri).then(maybeDownscale);
+    return Promise.reject(new Error('外部ファイル参照のテクスチャ（' + imageDef.uri + '）'));
+  }
+  return Promise.reject(new Error('画像データがありません'));
+}
+
+function makeTexturePlugin(stats){
+  return function(parser){
+    var cache = {}; /* image:sampler -> Promise<{tex}|{error}> */
+    return {
+      name: 'VRM_LIPSYNC_TEXTURES',
+      loadTexture: function(index){
+        var json = parser.json;
+        var texDef = (json.textures || [])[index];
+        if (!texDef) return null;
+        stats.total++;
+        var ext = texDef.extensions || {};
+        var sourceIndex = texDef.source;
+        if (sourceIndex == null){
+          var reason = ext.KHR_texture_basisu
+            ? 'KTX2（basis）形式のテクスチャ'
+            : 'テクスチャの参照先がありません';
+          stats.failed.push({ name: 'texture ' + index, reason: reason });
+          return Promise.resolve(null);
+        }
+        var imageDef = (json.images || [])[sourceIndex] || {};
+        var key = sourceIndex + ':' + (texDef.sampler == null ? '' : texDef.sampler);
+        if (!cache[key]){
+          cache[key] = loadImageDef(parser, imageDef).then(function(image){
+            var tex = new THREE.Texture(image);
+            tex.flipY = false;
+            tex.name = texDef.name || imageDef.name || '';
+            var sampler = (json.samplers || [])[texDef.sampler] || {};
+            var FILTERS = { 9728: THREE.NearestFilter, 9729: THREE.LinearFilter,
+              9984: THREE.NearestMipmapNearestFilter, 9985: THREE.LinearMipmapNearestFilter,
+              9986: THREE.NearestMipmapLinearFilter, 9987: THREE.LinearMipmapLinearFilter };
+            var WRAPS = { 33071: THREE.ClampToEdgeWrapping, 33648: THREE.MirroredRepeatWrapping,
+              10497: THREE.RepeatWrapping };
+            tex.magFilter = FILTERS[sampler.magFilter] || THREE.LinearFilter;
+            tex.minFilter = FILTERS[sampler.minFilter] || THREE.LinearMipmapLinearFilter;
+            tex.wrapS = WRAPS[sampler.wrapS] || THREE.RepeatWrapping;
+            tex.wrapT = WRAPS[sampler.wrapT] || THREE.RepeatWrapping;
+            tex.generateMipmaps = tex.minFilter !== THREE.NearestFilter &&
+                                  tex.minFilter !== THREE.LinearFilter;
+            tex.needsUpdate = true;
+            return { tex: tex };
+          }).catch(function(err){
+            return { error: String((err && err.message) || err) };
+          });
+        }
+        return cache[key].then(function(result){
+          if (!result.tex){
+            stats.failed.push({ name: imageDef.name || ('image ' + sourceIndex),
+                                reason: result.error || '不明なエラー' });
+            return null;
+          }
+          stats.ok++;
+          var clone = result.tex.clone();
+          clone.needsUpdate = true;
+          return clone;
+        });
+      }
+    };
+  };
+}
+
+/* Rewrite texture-source extensions into plain sources so the rescue
+   loader above handles WebP/AVIF images too (the stock plugins would
+   go through Blob-URL fetch), and drop KHR_texture_basisu from
+   extensionsRequired so a KTX2-only model still loads (with the
+   failure reported) instead of failing the whole parse. */
+function prepareGlb(buf){
+  try {
+    var view = new DataView(buf);
+    if (buf.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) return buf;
+    var jsonLen = view.getUint32(12, true);
+    var json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+    var changed = false;
+    (json.textures || []).forEach(function(tex){
+      if (!tex.extensions) return;
+      ['EXT_texture_webp', 'EXT_texture_avif'].forEach(function(extName){
+        if (tex.extensions[extName] && tex.extensions[extName].source != null){
+          tex.source = tex.extensions[extName].source;
+          delete tex.extensions[extName];
+          changed = true;
+        }
+      });
+      if (tex.extensions.KHR_texture_basisu && tex.source != null){
+        delete tex.extensions.KHR_texture_basisu; /* use the fallback image */
+        changed = true;
+      }
+    });
+    if (json.extensionsRequired){
+      var kept = json.extensionsRequired.filter(function(name){
+        return name !== 'KHR_texture_basisu' &&
+               name !== 'EXT_texture_webp' && name !== 'EXT_texture_avif';
+      });
+      if (kept.length !== json.extensionsRequired.length){
+        json.extensionsRequired = kept;
+        changed = true;
+      }
+    }
+    if (!changed) return buf;
+    var newJson = new TextEncoder().encode(JSON.stringify(json));
+    var pad = (4 - (newJson.length % 4)) % 4;
+    var rest = new Uint8Array(buf, 20 + jsonLen);
+    var total = 12 + 8 + newJson.length + pad + rest.byteLength;
+    var out = new ArrayBuffer(total);
+    var u8 = new Uint8Array(out);
+    var dv = new DataView(out);
+    dv.setUint32(0, 0x46546c67, true);
+    dv.setUint32(4, view.getUint32(4, true), true);
+    dv.setUint32(8, total, true);
+    dv.setUint32(12, newJson.length + pad, true);
+    dv.setUint32(16, 0x4e4f534a, true);
+    u8.set(newJson, 20);
+    for (var i = 0; i < pad; i++) u8[20 + newJson.length + i] = 0x20;
+    u8.set(rest, 20 + newJson.length + pad);
+    return out;
+  } catch (e) {
+    return buf;
+  }
+}
+
+function colorLuminance(c){
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+}
+var matcapSampleCache = {};
+function textureAvgLuminance(tex){
+  if (!tex || !tex.image) return null;
+  if (matcapSampleCache[tex.uuid] !== undefined) return matcapSampleCache[tex.uuid];
+  var result = null;
+  try {
+    var c = document.createElement('canvas');
+    c.width = 24; c.height = 24;
+    var ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(tex.image, 0, 0, 24, 24);
+    var d = ctx.getImageData(0, 0, 24, 24).data;
+    var sum = 0, sum2 = 0, n = 0;
+    for (var i = 0; i < d.length; i += 4){
+      if (d[i + 3] < 16) continue;
+      var l = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+      sum += l; sum2 += l * l; n++;
+    }
+    if (n > 0){
+      var mean = sum / n;
+      result = { mean: mean, sd: Math.sqrt(Math.max(0, sum2 / n - mean * mean)) };
+    }
+  } catch (e) { result = null; }
+  matcapSampleCache[tex.uuid] = result;
+  return result;
+}
+
+/* Make sure every color texture is treated as sRGB (a linear-treated
+   texture renders washed out) and no material gets tone mapped.
+   Also rescue material setups that would otherwise render white:
+   a missing diffuse texture falls back to the shade/emissive texture,
+   a missing shade texture falls back to the diffuse texture (flat
+   near-white shade color is a common converter artifact), untextured
+   near-white emissive (usually an emissive texture that failed to
+   load, leaving emissiveFactor=white) is capped, and a flat
+   near-white matcap / over-strong rim is neutralized. */
+function normalizeMaterials(root){
+  var colorSlots = ['map', 'shadeMultiplyTexture', 'rimMultiplyTexture',
+                    'emissiveMap', 'matcapTexture'];
+  root.traverse(function(o){
+    if (!o.isMesh || !o.material) return;
+    var mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach(function(mat){
+      mat.toneMapped = false;
+      if (mat.isMToonMaterial){
+        if (!mat.map && mat.shadeMultiplyTexture) mat.map = mat.shadeMultiplyTexture;
+        if (!mat.map && mat.emissiveMap && mat.emissive && colorLuminance(mat.emissive) > 0.5){
+          mat.map = mat.emissiveMap;
+          mat.emissive.setRGB(0, 0, 0);
+        }
+        if (mat.map && !mat.shadeMultiplyTexture) mat.shadeMultiplyTexture = mat.map;
+        if (mat.matcapTexture && mat.matcapFactor && colorLuminance(mat.matcapFactor) > 0.5){
+          var avg = textureAvgLuminance(mat.matcapTexture);
+          if (avg && avg.mean > 0.88 && avg.sd < 0.08) mat.matcapFactor.setRGB(0, 0, 0);
+        }
+        if (mat.parametricRimColorFactor){
+          var rl = colorLuminance(mat.parametricRimColorFactor);
+          var power = mat.parametricRimFresnelPowerFactor;
+          if (rl > 0.7 && (power == null || power < 1.5))
+            mat.parametricRimColorFactor.multiplyScalar(0.7 / rl);
+        }
+        mat.needsUpdate = true;
+      }
+      if (mat.map && mat.emissive && !mat.emissiveMap){
+        var el = colorLuminance(mat.emissive);
+        if (el > 0.35) mat.emissive.multiplyScalar(0.35 / el);
+      }
+      colorSlots.forEach(function(slot){
+        var tex = mat[slot];
+        if (tex && tex.isTexture && tex.colorSpace !== THREE.SRGBColorSpace){
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.needsUpdate = true;
+        }
+      });
+    });
+  });
+}
+
+/* Monotonic load counter: a slow default-model load must never
+   overwrite a model the user picked while it was still loading. */
+var loadSeq = 0;
+function loadVRM(file, opts){
+  if (!file) return;
+  opts = opts || {};
+  var seq = ++loadSeq;
+  if (!opts.quiet) toast('読み込み中… ' + file.name, 8000);
+  function failToDemo(){
+    if (opts.isDefault && modelKind === 'demo'){
+      demo.visible = true;
+      holdOpeningPose();
+      $('modelName').textContent = 'おためしモデル（ペンギンメイド）';
+    }
+  }
+  file.arrayBuffer().then(function(buf){
+    if (seq !== loadSeq) return;
+    buf = prepareGlb(buf);
+    var stats = { total: 0, ok: 0, failed: [] };
+    textureStats = stats;
+    var loader = new THREE.GLTFLoader();
+    loader.register(makeTexturePlugin(stats));
+    /* @pixiv/three-vrm (MIT): builds proper MToon materials (textures/colors)
+       for both VRM 1.0 (VRMC_materials_mtoon) and VRM 0.x (materialProperties).
+       Without it, plain GLTFLoader leaves white untextured materials.
+       autoUpdateHumanBones:false keeps this tool's own raw-bone posing. */
+    if (window.THREE_VRM && THREE_VRM.VRMLoaderPlugin){
+      loader.register(function(parser){
+        return new THREE_VRM.VRMLoaderPlugin(parser, { autoUpdateHumanBones: false });
+      });
+    }
+    loader.parse(buf, '', function(gltf){
+      if (seq !== loadSeq) return;
+      bones = {};
+      parseExpressions(gltf).then(function(res){
+        if (seq !== loadSeq) return;
+        if (vrmRoot){
+          scene.remove(vrmRoot);
+          if (window.THREE_VRM && THREE_VRM.VRMUtils) THREE_VRM.VRMUtils.deepDispose(vrmRoot);
+        }
+        currentVrm = (gltf.userData && gltf.userData.vrm) || null;
+        expressions = res.expr;
+        modelKind = res.kind;
+        vrmRoot = new THREE.Group();
+        vrmRoot.add(gltf.scene);
+        /* VRM 0.x faces away from a +Z camera; flip it around */
+        S.flipped = (modelKind === 'vrm0');
+        vrmRoot.rotation.y = S.flipped ? Math.PI : 0;
+        gltf.scene.traverse(function(o){
+          if (o.isMesh){ o.castShadow = true; o.frustumCulled = false; }
+        });
+        normalizeMaterials(gltf.scene);
+        applyLighting(true);
+        scene.add(vrmRoot);
+        poseArmsDown();
+        demo.visible = false;
+        $('modelName').textContent = (opts.displayName || file.name) + '（' +
+          (modelKind === 'vrm1' ? 'VRM 1.0' : modelKind === 'vrm0' ? 'VRM 0.x' : 'glTF') + '）';
+        var chips = [
+          { label:'あ（口）', ok: !!expressions.aa },
+          { label:'い', ok: !!expressions.ih },
+          { label:'う', ok: !!expressions.ou },
+          { label:'え', ok: !!expressions.ee },
+          { label:'お', ok: !!expressions.oh },
+          { label:'まばたき', ok: !!(expressions.blink || expressions.blinkleft) }
+        ];
+        if (stats.total > 0){
+          chips.push({
+            ok: stats.failed.length === 0,
+            text: 'テクスチャ ' + stats.ok + '/' + stats.total +
+                  (stats.failed.length ? '（' + stats.failed.length + '件読めず）' : ' ✓')
+          });
+        }
+        setChips(chips);
+        frameModel(vrmRoot);
+        holdOpeningPose();
+        renderExprKeys();
+        buildMotionMapping();
+        if (stats.failed.length){
+          if (window.console && console.warn) console.warn('texture failures', stats.failed);
+          toast('読み込みましたが、テクスチャ' + stats.failed.length + '件が読めませんでした（' +
+                stats.failed[0].reason + '）。白く見える部分はこの影響の可能性があります', 8000);
+        }
+        else if (expressions.aa){ if (!opts.quiet) toast('読み込みました。音声入力を選ぶと口が動きます'); }
+        else toast('読み込みましたが「あ（aa）」表情が見つかりませんでした。口が動かない可能性があります', 6000);
+      }).catch(function(err){
+        if (seq !== loadSeq) return;
+        failToDemo();
+        toast('表情の解析に失敗しました: ' + err.message, 6000);
+      });
+    }, function(err){
+      if (seq !== loadSeq) return;
+      failToDemo();
+      toast('読み込めませんでした。VRMファイルか確認してください（' + (err.message || err) + '）', 6000);
+    });
+  }).catch(function(err){
+    if (seq !== loadSeq) return;
+    failToDemo();
+    toast('ファイルを読めませんでした: ' + err.message, 6000);
+  });
+}
+
+/* Bundled default model (assets/default.vrm): shown as soon as the
+   page opens, so the tool is usable without picking a file first.
+   Picking/dropping another VRM replaces it as before. */
+function loadDefaultModel(){
+  var seqAtStart = loadSeq;
+  fetch('assets/default.vrm').then(function(res){
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.blob();
+  }).then(function(blob){
+    if (loadSeq !== seqAtStart) return; /* user already picked a model */
+    var file;
+    try { file = new File([blob], 'default.vrm'); }
+    catch (e) {
+      file = { name: 'default.vrm',
+               arrayBuffer: function(){ return blob.arrayBuffer(); } };
+    }
+    loadVRM(file, { quiet: true, isDefault: true,
+                    displayName: 'デフォルトモデル（姫夜水なの）' });
+  }).catch(function(err){
+    if (loadSeq !== seqAtStart) return;
+    demo.visible = true;
+    holdOpeningPose();
+    $('modelName').textContent = 'おためしモデル（ペンギンメイド）';
+    toast('デフォルトモデルを読み込めませんでした（' + err.message +
+          '）。「VRMファイルを選ぶ」から読み込んでください', 8000);
+  });
+}
+
+function applyExpressions(values){
+  /* A morph can be bound by several expressions (e.g. a mouth morph
+     shared by a vowel and an emotion). Take the largest contribution
+     instead of letting the last expression processed overwrite the
+     others with 0. */
+  Object.keys(expressions).forEach(function(name){
+    expressions[name].forEach(function(b){
+      b.mesh.morphTargetInfluences[b.index] = 0;
+    });
+  });
+  Object.keys(expressions).forEach(function(name){
+    var v = values[name] || 0;
+    if (v <= 0) return;
+    /* blink may run to 110% (strength slider), extrapolating the morph
+       slightly past its authored close; everything else caps at 1 */
+    var cap = (name === 'blink' || name === 'blinkleft' || name === 'blinkright') ? 1.1 : 1;
+    expressions[name].forEach(function(b){
+      var cur = b.mesh.morphTargetInfluences[b.index];
+      b.mesh.morphTargetInfluences[b.index] =
+        Math.max(cur, Math.max(0, Math.min(cap, v * b.weight)));
+    });
+  });
+}
+
+
+/* ================= expressions (emotion keys) =================
+   Basic set only: 通常・喜・怒・哀・楽 (keys 1-5). Vowels and blinking
+   are driven by the lip sync / idle motion, not by buttons, and the
+   model's other expressions (surprised, custom ones) are left out of
+   the UI so there is exactly one button per basic emotion. */
+var EMOTIONS = [
+  { name: 'neutral', label: '通常' },
+  { name: 'happy',   label: '喜' },
+  { name: 'angry',   label: '怒' },
+  { name: 'sad',     label: '哀' },
+  { name: 'relaxed', label: '楽' }
+];
+var KEY_SEQ = '12345';
+var exprKeyList = [];               // [{key, name, label, available}]
+var emotionTarget = 'neutral';
+var emotionWeights = {};            // name -> smoothed 0..1
+
+function emotionAvailable(name){
+  if (modelKind === 'demo') return true;
+  if (name === 'neutral') return true;   // neutral = no emotion morphs
+  return !!expressions[name];
+}
+function renderExprKeys(){
+  var list = EMOTIONS.map(function(e){
+    return { name: e.name, label: e.label, available: emotionAvailable(e.name) };
+  });
+  list.forEach(function(item, i){ item.key = KEY_SEQ[i]; });
+  exprKeyList = list;
+  if (!list.some(function(i){ return i.name === emotionTarget && i.available; }))
+    emotionTarget = 'neutral';
+
+  var wrap = $('exprKeys'); wrap.innerHTML = '';
+  list.forEach(function(item){
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = (item.name === emotionTarget ? 'sel ' : '') + (item.available ? '' : 'ng');
+    b.setAttribute('aria-pressed', String(item.name === emotionTarget));
+    var kbd = document.createElement('kbd'); kbd.textContent = item.key.toUpperCase();
+    var lbl = document.createElement('span'); lbl.textContent = item.label;
+    b.appendChild(kbd); b.appendChild(lbl);
+    if (!item.available){
+      var ng = document.createElement('span'); ng.className = 'nglbl'; ng.textContent = 'なし';
+      b.appendChild(ng);
+    }
+    b.addEventListener('click', function(){ setEmotion(item.name); });
+    wrap.appendChild(b);
+  });
+  updateEmotionPill();
+}
+function updateEmotionPill(){
+  var cur = exprKeyList.filter(function(i){ return i.name === emotionTarget; })[0];
+  $('emotionPill').textContent = '表情：' + (cur ? cur.label + '（' + cur.key.toUpperCase() + '）' : emotionTarget);
+}
+function setEmotion(name){
+  var item = exprKeyList.filter(function(i){ return i.name === name; })[0];
+  if (item && !item.available){
+    toast('このモデルには「' + item.label + '」の表情が入っていません');
+    return;
+  }
+  emotionTarget = name;
+  renderExprKeys();
+}
+window.addEventListener('keydown', function(e){
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  var tag = (e.target && e.target.tagName) || '';
+  if (tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type === 'text')) return;
+  var k = (e.key || '').toLowerCase();
+  var item = exprKeyList.filter(function(i){ return i.key === k; })[0];
+  if (item) setEmotion(item.name);
+});
+renderExprKeys();
+
+
+/* ================= VRMA motion =================
+   VRMC_vrm_animation: humanoid bone nodes + expression nodes whose
+   translation.x carries the expression weight. Retargeting uses the
+   local-space rotation delta from each file's rest pose. */
+var vrma = {
+  name: null, scene: null, clip: null, mixer: null, action: null,
+  boneNodes: {},      // boneName -> {node, restQ, restPos}
+  exprNodes: {},      // exprName -> node
+  mapping: [],        // [{bone, src, dst}] built when a VRM is present
+  playing: false, loop: true, speed: 1, weight: 0, weightTarget: 0,
+  hipsScale: 1
+};
+
+function loadVRMA(file){
+  if (!file) return;
+  toast('モーション読み込み中… ' + file.name, 8000);
+  file.arrayBuffer().then(function(buf){
+    new THREE.GLTFLoader().parse(buf, '', function(gltf){
+      var ext = (gltf.parser.json.extensions || {}).VRMC_vrm_animation;
+      if (!ext){
+        toast('VRMA形式（VRMC_vrm_animation）ではありませんでした', 6000);
+        return;
+      }
+      if (!gltf.animations || !gltf.animations.length){
+        toast('アニメーションが入っていないファイルでした', 6000);
+        return;
+      }
+      var jobs = [];
+      var boneNodes = {}, exprNodes = {};
+      var hb = ((ext.humanoid || {}).humanBones) || {};
+      Object.keys(hb).forEach(function(bn){
+        if (hb[bn] && hb[bn].node != null){
+          jobs.push(gltf.parser.getDependency('node', hb[bn].node).then(function(node){
+            boneNodes[bn] = { node: node, restQ: node.quaternion.clone(), restPos: node.position.clone() };
+          }));
+        }
+      });
+      var ex = ext.expressions || {};
+      /* same canonical spelling as parseExpressions(), so a motion
+         track named e.g. "joy" still reaches the model's "happy" */
+      var exprAlias = { a:'aa', i:'ih', u:'ou', e:'ee', o:'oh',
+                        joy:'happy', sorrow:'sad', fun:'relaxed',
+                        blink_l:'blinkleft', blink_r:'blinkright' };
+      ['preset','custom'].forEach(function(group){
+        var table = ex[group] || {};
+        Object.keys(table).forEach(function(name){
+          if (table[name] && table[name].node != null){
+            jobs.push(gltf.parser.getDependency('node', table[name].node).then(function(node){
+              var key = name.toLowerCase();
+              exprNodes[exprAlias[key] || key] = node;
+            }));
+          }
+        });
+      });
+      Promise.all(jobs).then(function(){
+        vrma.name = file.name;
+        vrma.scene = gltf.scene;
+        vrma.clip = gltf.animations[0];
+        vrma.boneNodes = boneNodes;
+        vrma.exprNodes = exprNodes;
+        vrma.mixer = new THREE.AnimationMixer(gltf.scene);
+        vrma.action = vrma.mixer.clipAction(vrma.clip);
+        vrma.action.clampWhenFinished = true;
+        applyMotionLoop();
+        vrma.playing = false; vrma.weight = 0; vrma.weightTarget = 0;
+        $('motionName').textContent = file.name + '（' + vrma.clip.duration.toFixed(1) + '秒）';
+        buildMotionMapping();
+        updateMotionButtons();
+        if (modelKind === 'demo')
+          toast('モーションを読み込みました。VRMを読み込むと再生できます');
+        else
+          toast('モーションを読み込みました。「再生」で動きます');
+      });
+    }, function(err){
+      toast('モーションを読み込めませんでした（' + (err.message || err) + '）', 6000);
+    });
+  }).catch(function(err){
+    toast('ファイルを読めませんでした: ' + err.message, 6000);
+  });
+}
+
+function buildMotionMapping(){
+  vrma.mapping = [];
+  if (!vrma.clip || modelKind === 'demo') return;
+  Object.keys(vrma.boneNodes).forEach(function(bn){
+    if (bones[bn]) vrma.mapping.push({ bone: bn, src: vrma.boneNodes[bn], dst: bones[bn] });
+  });
+  var srcHips = vrma.boneNodes.hips, dstHips = bones.hips;
+  if (srcHips && dstHips && Math.abs(srcHips.restPos.y) > 0.01)
+    vrma.hipsScale = Math.abs(dstHips.restPos.y / srcHips.restPos.y);
+}
+
+function applyMotionLoop(){
+  if (!vrma.action) return;
+  if (vrma.loop) vrma.action.setLoop(THREE.LoopRepeat, Infinity);
+  else vrma.action.setLoop(THREE.LoopOnce, 1);
+}
+function updateMotionButtons(){
+  var has = !!vrma.action;
+  $('motionPlay').disabled = !has;
+  $('motionStop').disabled = !has;
+  $('motionPlay').textContent = vrma.playing ? '❚❚ 一時停止' : '▶ 再生';
+  $('motionLoop').setAttribute('aria-pressed', String(vrma.loop));
+}
+function motionPlayPause(){
+  if (!vrma.action) return;
+  if (modelKind === 'demo'){ toast('先にVRMを読み込んでください'); return; }
+  if (!vrma.mapping.length) buildMotionMapping();
+  if (vrma.playing){
+    vrma.playing = false;
+    vrma.action.paused = true;
+  } else {
+    if (!vrma.action.isRunning() || vrma.action.time >= vrma.clip.duration - 0.001){
+      vrma.action.reset();
+    }
+    vrma.action.paused = false;
+    vrma.action.play();
+    vrma.playing = true;
+    vrma.weightTarget = 1;
+  }
+  updateMotionButtons();
+}
+function motionStop(){
+  if (!vrma.action) return;
+  vrma.playing = false;
+  vrma.action.stop();
+  vrma.weightTarget = 0;
+  $('motionProg').style.width = '0%';
+  updateMotionButtons();
+}
+$('pickVrma').addEventListener('click', function(){ $('vrmaInput').click(); });
+$('vrmaInput').addEventListener('change', function(e){
+  loadVRMA(e.target.files[0]); e.target.value = '';
+});
+$('motionPlay').addEventListener('click', motionPlayPause);
+$('motionStop').addEventListener('click', motionStop);
+$('motionLoop').addEventListener('click', function(){
+  vrma.loop = !vrma.loop;
+  applyMotionLoop();
+  updateMotionButtons();
+});
+(function(){
+  var el = $('motionSpeed');
+  function sync(){
+    vrma.speed = Number(el.value) / 100;
+    $('motionSpeedVal').textContent = el.value + '%';
+    if (vrma.action) vrma.action.timeScale = vrma.speed;
+  }
+  el.addEventListener('input', sync); sync();
+})();
+
+var _dq = new THREE.Quaternion(), _mq = new THREE.Quaternion();
+function updateMotion(dt, vals, speaking){
+  if (!vrma.action || modelKind === 'demo') return;
+  vrma.weight += (vrma.weightTarget - vrma.weight) * (1 - Math.exp(-dt * 3.5));
+  if (vrma.weight < 0.002 && !vrma.playing) { vrma.weight = 0; return; }
+  if (vrma.playing){
+    vrma.action.timeScale = vrma.speed;
+    vrma.mixer.update(dt);
+    if (!vrma.loop && vrma.action.time >= vrma.clip.duration - 0.001){
+      vrma.playing = false;
+      updateMotionButtons();
+    }
+    $('motionProg').style.width =
+      Math.min(100, vrma.action.time / Math.max(0.001, vrma.clip.duration) * 100) + '%';
+  }
+  /* expression tracks: node.position.x is the weight */
+  var vowelScale = 1 - speaking * 0.85;
+  Object.keys(vrma.exprNodes).forEach(function(name){
+    var v = Math.max(0, Math.min(1, vrma.exprNodes[name].position.x)) * vrma.weight;
+    if (v <= 0.003) return;
+    if (['aa','ih','ou','ee','oh'].indexOf(name) >= 0) v *= vowelScale;
+    /* the motion's own blink follows the same strength slider */
+    if (name === 'blink' || name === 'blinkleft' || name === 'blinkright') v *= S.blinkAmt / 100;
+    vals[name] = Math.max(vals[name] || 0, v);
+  });
+}
+function applyMotionBones(){
+  if (modelKind === 'demo') return;
+  if (!vrma.action || vrma.weight <= 0){
+    if (bones.hips) bones.hips.node.position.copy(bones.hips.restPos);
+    return;
+  }
+  var w = Math.min(1, vrma.weight);
+  for (var i = 0; i < vrma.mapping.length; i++){
+    var m = vrma.mapping[i];
+    _dq.copy(m.src.restQ).invert().multiply(m.src.node.quaternion);
+    _mq.copy(m.dst.restQ).multiply(_dq);
+    m.dst.node.quaternion.slerp(_mq, w);
+    if (m.bone === 'hips'){
+      var off = m.src.node.position.clone().sub(m.src.restPos).multiplyScalar(vrma.hipsScale);
+      var target = vrma.weightTarget > 0
+        ? m.dst.restPos.clone().add(off) : m.dst.restPos.clone();
+      m.dst.node.position.lerp(target, w);
+    }
+  }
+}
+
+/* ================= audio ================= */
+var actx = null, analyser = null, sourceNode = null, mediaStream = null;
+var testNodes = null, fileSourceMade = false;
+var timeData = null, freqData = null;
+/* Incremented on every input selection/stop. Async connects (getUserMedia)
+   capture it and are dropped if a newer selection superseded them, so a
+   late-resolving stream can never silently replace the current input.
+   The test tone only ever starts from its own button, and selecting any
+   other input stops it immediately (not just on successful connect). */
+var audioGen = 0;
+var analyserToDest = false; /* analyser -> speakers, only while a file plays */
+
+function ensureCtx(){
+  if (!actx){
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('このブラウザはWeb Audioに対応していません');
+    actx = new AC();
+    analyser = actx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.35;
+    timeData = new Float32Array(analyser.fftSize);
+    freqData = new Float32Array(analyser.frequencyBinCount);
+  }
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+
+function setStatus(kind, label){
+  S.audioKind = kind;
+  $('statusText').textContent = '音声：' + label;
+  $('statusDot').className = 'dot' + (kind ? ' on' : '');
+  $('stopBtn').disabled = !kind && label.indexOf('接続中') < 0;
+  [['micBtn','mic'],['fileBtn','file'],['testBtn','test']].forEach(function(p){
+    $(p[0]).classList.toggle('active', kind === p[1]);
+  });
+  $('testBtn').textContent = kind === 'test' ? '■ テスト音を止める' : '♪ テスト音';
+  $('testBtn').setAttribute('aria-pressed', String(kind === 'test'));
+}
+
+function setAnalyserToDest(on){
+  if (!actx || !analyser || analyserToDest === on) return;
+  if (on) analyser.connect(actx.destination);
+  else { try { analyser.disconnect(actx.destination); } catch(e){} }
+  analyserToDest = on;
+}
+
+function stopTest(){
+  if (!testNodes) return;
+  clearInterval(testNodes.timer);
+  try {
+    testNodes.gain.gain.cancelScheduledValues(actx.currentTime);
+    testNodes.gain.gain.value = 0;
+  } catch(e){}
+  try { testNodes.osc.stop(); } catch(e){}
+  (testNodes.nodes || [testNodes.osc, testNodes.gain]).forEach(function(n){
+    try { n.disconnect(); } catch(e){}
+  });
+  testNodes = null;
+}
+
+/* Physically silence every input. keepFile leaves the <audio> element
+   playing (used when playback itself becomes the selected input). */
+function teardownAudio(keepFile){
+  stopTest();
+  if (mediaStream){ mediaStream.getTracks().forEach(function(t){ t.stop(); }); mediaStream = null; }
+  if (sourceNode){ try { sourceNode.disconnect(); } catch(e){} sourceNode = null; }
+  if (!keepFile){
+    var af = $('audioFile');
+    if (!af.paused) af.pause();
+    setAnalyserToDest(false);
+  }
+}
+
+function stopAudio(silent){
+  audioGen++;
+  teardownAudio(false);
+  clearAudioError();
+  setStatus(null, '未接続');
+  if (!silent) toast('音声入力を停止しました');
+}
+
+function connectStream(stream, kind, label, gen){
+  if (gen !== audioGen){ /* superseded by a newer selection */
+    stream.getTracks().forEach(function(t){ t.stop(); });
+    return false;
+  }
+  ensureCtx();
+  teardownAudio(false);
+  mediaStream = stream;
+  sourceNode = actx.createMediaStreamSource(stream);
+  sourceNode.connect(analyser);
+  stream.getAudioTracks().forEach(function(t){
+    t.addEventListener('ended', function(){
+      if (mediaStream === stream){ stopAudio(true); toast('音声入力が終了しました'); }
+    });
+  });
+  setStatus(kind, label);
+  toast(label + 'に接続しました。音がすると口が動きます');
+  return true;
+}
+
+/* Processing-off is a preference, not a requirement: a bare `false`
+   can be treated as a hard (exact) constraint, and headsets that
+   cannot honor it then fail outright
+   even though permission was granted. `ideal` keeps the preference
+   without ever failing the request. */
+var AUDIO_CONSTRAINTS = {
+  echoCancellation: { ideal: false },
+  noiseSuppression: { ideal: false },
+  autoGainControl: { ideal: false }
+};
+
+/* ---- on-screen audio error detail ----
+   A toast alone ("許可がありません") hides the actual cause, so every
+   failed attempt's error name + message stays visible in the panel
+   until the next attempt or stop. */
+function audioErrorHint(name){
+  if (name === 'NotAllowedError')
+    return 'ブラウザまたはOSでマイクが許可されていない可能性があります。アドレスバーのサイト設定でマイクを「許可」にし、Windowsの「設定→プライバシー→マイク」でデスクトップアプリのアクセスも確認してください。埋め込み画面で開いている場合は、単体HTMLをブラウザで直接開くと通ることがあります。';
+  if (name === 'NotReadableError' || name === 'AbortError')
+    return 'デバイスが他のアプリに掴まれているか、起動に失敗しています。通話・配信ソフトなどマイクを使うアプリを閉じるか、ヘッドセットを抜き差ししてから試してください。';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError')
+    return 'マイクが見つかりません。ヘッドセットが接続されているか、Windowsのサウンド設定で入力デバイスが選ばれているか確認してください。';
+  if (name === 'SecurityError')
+    return '安全でない接続や埋め込み制限でマイクが使えません。httpsのページか、単体HTMLをブラウザで直接開いて試してください。';
+  if (name === 'TypeError')
+    return '音声取得の条件をブラウザが受け付けませんでした。';
+  return '';
+}
+function showAudioError(title, failures, warn){
+  var box = $('audioErr');
+  box.innerHTML = '';
+  box.className = 'show' + (warn ? ' warn' : '');
+  var h = document.createElement('div');
+  h.className = 'ae-title'; h.textContent = title;
+  box.appendChild(h);
+  failures.forEach(function(f){
+    var line = document.createElement('div');
+    line.className = 'ae-line';
+    line.textContent = f.label + '：' + f.name +
+      (f.message ? ' — ' + f.message : '') +
+      (f.constraint ? '（条件: ' + f.constraint + '）' : '');
+    box.appendChild(line);
+  });
+  if (!warn && failures.length){
+    var hint = audioErrorHint(failures[failures.length - 1].name);
+    if (hint){
+      var p = document.createElement('div');
+      p.className = 'ae-hint'; p.textContent = hint;
+      box.appendChild(p);
+    }
+  }
+}
+function clearAudioError(){
+  var box = $('audioErr');
+  box.className = ''; box.innerHTML = '';
+}
+function audioFailure(label, err){
+  return { label: label,
+           name: (err && err.name) || 'Error',
+           message: (err && err.message) || String(err),
+           constraint: (err && err.constraint) || '' };
+}
+
+/* Try each constraint set in order until one succeeds:
+   default device with processing off preferred -> no constraints.
+   Resolves { stream, attempt, failures } (failures = the attempts
+   that were skipped over); rejects with an Error carrying .failures
+   when every attempt failed. Aborts between attempts if a newer
+   input selection superseded this one. */
+function getUserMediaWithFallback(attempts, gen){
+  var failures = [];
+  function next(i){
+    if (i >= attempts.length){
+      var err = new Error('すべての条件で音声取得に失敗しました');
+      err.failures = failures;
+      return Promise.reject(err);
+    }
+    if (gen != null && gen !== audioGen){
+      var aborted = new Error('別の入力が選ばれたため中断しました');
+      aborted.name = 'AbortError';
+      aborted.failures = failures;
+      return Promise.reject(aborted);
+    }
+    return navigator.mediaDevices.getUserMedia(attempts[i].constraints).then(
+      function(stream){
+        return { stream: stream, attempt: attempts[i], failures: failures };
+      },
+      function(err){
+        failures.push(audioFailure(attempts[i].label, err));
+        return next(i + 1);
+      });
+  }
+  return next(0);
+}
+function trackLabel(stream){
+  var t = stream.getAudioTracks()[0];
+  return (t && t.label) || '';
+}
+
+function startMic(){
+  var gen = ++audioGen;
+  teardownAudio(false); /* stops the test tone the moment this is chosen */
+  clearAudioError();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setStatus(null, '未接続');
+    showAudioError('マイクを使えませんでした', [
+      { label: '既定デバイス', name: 'NotSupportedError',
+        message: 'このブラウザではマイク取得（getUserMedia）を使えません' }]);
+    toast('このブラウザではマイクを使えません', 5000); return;
+  }
+  setStatus(null, 'マイク接続中…');
+  getUserMediaWithFallback([
+    { key: 'default', label: '既定デバイス（音声処理オフ希望）',
+      constraints: { audio: AUDIO_CONSTRAINTS } },
+    { key: 'bare', label: '条件なし', constraints: { audio: true } }
+  ], gen).then(function(res){
+    var label = 'マイク：' + (trackLabel(res.stream) || '既定デバイス');
+    if (res.failures.length) label += '（条件なしで接続）';
+    if (connectStream(res.stream, 'mic', label, gen)){
+      if (res.failures.length)
+        showAudioError('最初の条件では接続できず、条件なしで接続しました', res.failures, true);
+    }
+  }).catch(function(err){
+    if (gen !== audioGen) return;
+    setStatus(null, '未接続');
+    showAudioError('マイクを使えませんでした（既定デバイス→条件なし、すべて失敗）',
+      err.failures || [audioFailure('既定デバイス', err)]);
+    toast('マイクを使えませんでした。詳しいエラーは音声入力欄の下に表示しています', 6000);
+  });
+}
+
+function startFile(file){
+  if (!file) return;
+  audioGen++;
+  ensureCtx();
+  teardownAudio(false); /* stops the test tone and any live input */
+  var af = $('audioFile');
+  af.src = URL.createObjectURL(file);
+  af.style.display = 'block';
+  if (!fileSourceMade){
+    var src = actx.createMediaElementSource(af);
+    src.connect(analyser);
+    fileSourceMade = true;
+  }
+  /* audible only while the file is the selected input; otherwise the
+     analyser stays disconnected from the speakers (no mic monitoring) */
+  setAnalyserToDest(true);
+  setStatus('file', '音声ファイル');
+  af.play().catch(function(){ toast('再生ボタンを押してください'); });
+  toast('音声ファイルを再生します：' + file.name);
+}
+
+/* Test tone: cycles あ・い・う・え・お with two formant filters set to
+   each vowel's F1/F2 (the VOWELS table below, initialized before any
+   click can happen), so the vowel lip sync can be checked end to end
+   without a microphone. */
+function startTest(){
+  audioGen++;
+  ensureCtx();
+  teardownAudio(false);
+  var osc = actx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 180;
+  var f1 = actx.createBiquadFilter(); f1.type = 'bandpass'; f1.Q.value = 2.5;
+  var f2 = actx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 3.5;
+  var g1 = actx.createGain(); g1.gain.value = 0.9;
+  var g2 = actx.createGain(); g2.gain.value = 0.85;
+  var g = actx.createGain(); g.gain.value = 0;
+  osc.connect(f1); f1.connect(g1); g1.connect(g);
+  osc.connect(f2); f2.connect(g2); g2.connect(g);
+  g.connect(analyser); g.connect(actx.destination);
+  osc.start();
+  var step = 0;
+  function syllable(){
+    var v = VOWELS[step % VOWELS.length];
+    step++;
+    var t = actx.currentTime;
+    osc.frequency.setTargetAtTime(175 + (step % 3) * 12, t, 0.02);
+    f1.frequency.setTargetAtTime(v.f1, t, 0.02);
+    f2.frequency.setTargetAtTime(v.f2, t, 0.02);
+    g.gain.cancelScheduledValues(t);
+    g.gain.setTargetAtTime(0.30, t, 0.025);
+    g.gain.setTargetAtTime(0, t + 0.42, 0.045);
+  }
+  syllable();
+  var timer = setInterval(syllable, 680);
+  testNodes = { osc: osc, gain: g, timer: timer,
+                nodes: [osc, f1, f2, g1, g2, g] };
+  setStatus('test', 'テスト音');
+  toast('テスト音（あ・い・う・え・お）を鳴らしています。口の形の変化を確認してください');
+}
+
+/* ---- vowel estimation ----
+   The spectral envelope (smoothed magnitude spectrum) is matched against
+   formant templates (F1/F2/F3 tendencies) for あ・い・う・え・お.
+   Soft weights come out, so the mouth blends between vowel shapes instead
+   of only opening/closing with volume. Rough by design: when the spectrum
+   does not look vowel-like (fricatives, noise), weights fall back toward あ. */
+/* open: how fully each vowel morph is driven at full volume. The
+   non-あ morphs are subtler shapes (い especially), so they are
+   driven almost as fully as あ or the shape change is invisible. */
+var VOWELS = [
+  { name: 'aa', kana: 'あ', f1: 850, f2: 1250, f3: 2600, open: 1.00 },
+  { name: 'ih', kana: 'い', f1: 300, f2: 2500, f3: 3300, open: 0.92 },
+  { name: 'ou', kana: 'う', f1: 380, f2: 1250, f3: 2400, open: 0.95 },
+  { name: 'ee', kana: 'え', f1: 550, f2: 2000, f3: 2700, open: 0.92 },
+  { name: 'oh', kana: 'お', f1: 500, f2:  900, f3: 2500, open: 0.98 }
+];
+function estimateVowelWeights(freqDb, sampleRate, fftSize){
+  var binHz = sampleRate / fftSize;
+  var loBin = Math.max(2, Math.floor(150 / binHz));
+  var hiBin = Math.min(freqDb.length - 1, Math.ceil(4000 / binHz));
+  var env = [], logF = [], maxDb = -Infinity;
+  for (var b = loBin; b <= hiBin; b++){
+    var f = b * binHz;
+    var from = Math.max(loBin, Math.floor(b / 1.20));
+    var to = Math.min(hiBin, Math.ceil(b * 1.20));
+    var power = 0;
+    for (var k = from; k <= to; k++){
+      var db = Math.max(-110, Math.min(-10, freqDb[k]));
+      power += Math.pow(10, db / 10);
+    }
+    var envDb = 10 * Math.log10(power / (to - from + 1));
+    envDb += 5 * Math.log2(f / 500); /* pre-emphasis: lift F2 region */
+    env.push(envDb); logF.push(Math.log(f));
+    if (envDb > maxDb) maxDb = envDb;
+  }
+  var n = env.length;
+  var envLin = new Array(n), envMean = 0;
+  for (var i = 0; i < n; i++){
+    envLin[i] = Math.pow(10, (env[i] - maxDb) / 28); /* compressed 0..1 */
+    envMean += envLin[i] / n;
+  }
+  var envVar = 0;
+  for (var i2 = 0; i2 < n; i2++) envVar += (envLin[i2] - envMean) * (envLin[i2] - envMean);
+  var envSd = Math.sqrt(envVar) || 1e-9;
+
+  var scores = VOWELS.map(function(v){
+    var tpl = new Array(n), tplMean = 0;
+    for (var j = 0; j < n; j++){
+      var d1 = (logF[j] - Math.log(v.f1)) / 0.30;
+      var d2 = (logF[j] - Math.log(v.f2)) / 0.34;
+      var d3 = (logF[j] - Math.log(v.f3)) / 0.40;
+      tpl[j] = Math.exp(-0.5*d1*d1) + 0.95*Math.exp(-0.5*d2*d2) + 0.35*Math.exp(-0.5*d3*d3);
+      tplMean += tpl[j] / n;
+    }
+    var cov = 0, tplVar = 0;
+    for (var j2 = 0; j2 < n; j2++){
+      cov += (envLin[j2] - envMean) * (tpl[j2] - tplMean);
+      tplVar += (tpl[j2] - tplMean) * (tpl[j2] - tplMean);
+    }
+    return cov / (envSd * (Math.sqrt(tplVar) || 1e-9));
+  });
+
+  var maxScore = Math.max.apply(null, scores);
+  var weights = {}, total = 0;
+  VOWELS.forEach(function(v, idx){
+    var w = Math.exp((scores[idx] - maxScore) * 7);
+    if (v.name === 'aa') w *= 1.12; /* slight prior: あ is the safe shape */
+    weights[v.name] = w; total += w;
+  });
+  VOWELS.forEach(function(v){ weights[v.name] /= total; });
+
+  /* confidence: strong high-frequency noise (fricatives) or a poor template
+     match means "not clearly a vowel" -> lean back toward あ */
+  var hiPower = 0, allPower = 0;
+  var hiStart = Math.floor(4200 / binHz), hiEnd = Math.min(freqDb.length - 1, Math.ceil(8000 / binHz));
+  for (var h = loBin; h <= hiEnd; h++){
+    var p = Math.pow(10, Math.max(-110, Math.min(-10, freqDb[h])) / 10);
+    allPower += p;
+    if (h >= hiStart) hiPower += p;
+  }
+  var hiRatio = allPower > 0 ? hiPower / allPower : 0;
+  var confidence = Math.max(0, Math.min(1, (maxScore - 0.05) / 0.45));
+  confidence *= Math.max(0, Math.min(1, (0.45 - hiRatio) / 0.30));
+  VOWELS.forEach(function(v){
+    var fallback = v.name === 'aa' ? 1 : 0;
+    weights[v.name] = weights[v.name] * confidence + fallback * (1 - confidence);
+  });
+  return weights;
+}
+
+function readAudio(dt){
+  if (!analyser || !S.audioKind){
+    S.level *= 0.8;
+    decayVowels(dt);
+    return 0;
+  }
+  analyser.getFloatTimeDomainData(timeData);
+  var sum = 0;
+  for (var i = 0; i < timeData.length; i++) sum += timeData[i]*timeData[i];
+  var rms = Math.sqrt(sum / timeData.length);
+  S.level = rms;
+  var th = threshold();
+  if (rms <= th){ decayVowels(dt); return 0; }
+  if (S.vowelOn){
+    analyser.getFloatFrequencyData(freqData);
+    var target = estimateVowelWeights(freqData, actx.sampleRate, analyser.fftSize);
+    var rate = 1 - Math.exp(-dt * 14); /* follow syllable changes */
+    var best = 'aa', bestW = -1;
+    VOWELS.forEach(function(v){
+      S.vowels[v.name] += (target[v.name] - S.vowels[v.name]) * rate;
+      if (S.vowels[v.name] > bestW){ bestW = S.vowels[v.name]; best = v.name; }
+    });
+    S.vowelName = best;
+  }
+  var v = (rms - th) / (ceiling() - th);
+  return Math.pow(Math.max(0, Math.min(1, v)), 0.65);
+}
+function decayVowels(dt){
+  var rate = 1 - Math.exp(-dt * 2.5);
+  VOWELS.forEach(function(v){
+    var goal = v.name === 'aa' ? 1 : 0;
+    S.vowels[v.name] += (goal - S.vowels[v.name]) * rate;
+  });
+  S.vowelName = 'aa';
+}
+
+/* ================= UI wiring ================= */
+$('pickVrm').addEventListener('click', function(){ $('vrmInput').click(); });
+$('vrmInput').addEventListener('change', function(e){
+  loadVRM(e.target.files[0]); e.target.value = '';
+});
+$('flipBtn').addEventListener('click', function(){
+  if (!vrmRoot){ toast('先にVRMを読み込んでください'); return; }
+  S.flipped = !S.flipped;
+  vrmRoot.rotation.y = S.flipped ? Math.PI : 0;
+});
+$('micBtn').addEventListener('click', startMic);
+$('fileBtn').addEventListener('click', function(){
+  /* choosing the file input stops the test tone right away */
+  if (S.audioKind === 'test') stopAudio(true);
+  $('audioInput').click();
+});
+$('audioInput').addEventListener('change', function(e){
+  startFile(e.target.files[0]); e.target.value = '';
+});
+$('testBtn').addEventListener('click', function(){
+  if (S.audioKind === 'test') stopAudio(); else startTest();
+});
+$('stopBtn').addEventListener('click', function(){ stopAudio(); });
+/* keep the displayed input in sync with the file element itself:
+   pressing play makes the file the input (stopping test/mic),
+   pause/ended are reflected in the label */
+$('audioFile').addEventListener('play', function(){
+  if (S.audioKind !== 'file'){
+    audioGen++;
+    ensureCtx();
+    teardownAudio(true);
+    setAnalyserToDest(true);
+  }
+  setStatus('file', '音声ファイル');
+});
+$('audioFile').addEventListener('pause', function(){
+  var af = $('audioFile');
+  if (S.audioKind === 'file' && !af.ended)
+    setStatus('file', '音声ファイル（一時停止）');
+});
+$('audioFile').addEventListener('ended', function(){
+  if (S.audioKind === 'file'){
+    setAnalyserToDest(false);
+    setStatus(null, '未接続（再生終了）');
+  }
+});
+
+var dragDepth = 0;
+window.addEventListener('dragenter', function(e){ e.preventDefault(); dragDepth++; $('dropOverlay').classList.add('show'); });
+window.addEventListener('dragleave', function(e){ e.preventDefault(); if (--dragDepth <= 0){ dragDepth = 0; $('dropOverlay').classList.remove('show'); } });
+window.addEventListener('dragover', function(e){ e.preventDefault(); });
+window.addEventListener('drop', function(e){
+  e.preventDefault(); dragDepth = 0; $('dropOverlay').classList.remove('show');
+  var f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!f) return;
+  if (/\.vrma$/i.test(f.name)) loadVRMA(f);
+  else if (/\.(vrm|glb)$/i.test(f.name)) loadVRM(f);
+  else if (/^audio\//.test(f.type)) startFile(f);
+  else if (/^image\//.test(f.type)) setBgImage(f);
+  else toast('VRM・音声・背景画像のどれかをドロップしてください');
+});
+
+function bindSlider(id, valId, key, fmt, after){
+  var el = $(id);
+  function sync(){
+    S[key] = Number(el.value);
+    $(valId).textContent = fmt(S[key]);
+    if (after) after();
+  }
+  el.addEventListener('input', sync); sync();
+}
+bindSlider('sens', 'sensVal', 'sens', function(v){ return v; }, function(){
+  $('meterThresh').style.left = meterPct(threshold()) + '%';
+});
+bindSlider('gain', 'gainVal', 'gain', function(v){ return v + '%'; });
+bindSlider('smooth', 'smoothVal', 'smooth', function(v){ return v; });
+bindSlider('manual', 'manualVal', 'manual', function(v){ return v + '%'; });
+bindSlider('gaze', 'gazeVal', 'gaze', function(v){ return v + '%'; });
+bindSlider('blinkAmt', 'blinkAmtVal', 'blinkAmt', function(v){ return v + '%'; });
+
+function bindToggle(id, key){
+  var el = $(id);
+  el.addEventListener('click', function(){
+    S[key] = !S[key];
+    el.setAttribute('aria-pressed', String(S[key]));
+  });
+}
+bindToggle('blinkTgl', 'blinkOn');
+bindToggle('idleTgl', 'idleOn');
+bindToggle('vowelTgl', 'vowelOn');
+
+var BG = {
+  studio: { color: 0x241a47, set: true },
+  green:  { color: 0x00b140, set: false },
+  blue:   { color: 0x0047bb, set: false },
+  black:  { color: 0x000000, set: false },
+  white:  { color: 0xffffff, set: false },
+  pink:   { color: 0xffb7d9, set: false }
+};
+var bgImageUrl = null;
+function applyBg(mode){
+  S.bg = mode;
+  if (mode === 'image'){
+    scene.background = null;
+    scene.fog = null;
+    studioSet.visible = false;
+    renderer.setClearColor(0x000000, 0);
+    document.body.style.backgroundImage = 'url("' + bgImageUrl + '")';
+    document.body.style.backgroundSize = 'cover';
+    document.body.style.backgroundPosition = 'center';
+  } else {
+    var conf = BG[mode];
+    scene.background = new THREE.Color(conf.color);
+    scene.fog = conf.set ? new THREE.Fog(conf.color, 9, 20) : null;
+    studioSet.visible = conf.set;
+    renderer.setClearColor(conf.color, 1);
+    document.body.style.backgroundImage = 'none';
+  }
+  document.querySelectorAll('#bgSwatches .sw').forEach(function(sw){
+    sw.classList.toggle('sel', sw.getAttribute('data-bg') === mode);
+  });
+}
+function setBgImage(file){
+  if (!file) return;
+  if (bgImageUrl) URL.revokeObjectURL(bgImageUrl);
+  bgImageUrl = URL.createObjectURL(file);
+  applyBg('image');
+  toast('背景画像を設定しました');
+}
+$('bgSwatches').addEventListener('click', function(e){
+  var btn = e.target.closest('[data-bg]');
+  if (!btn) return;
+  var mode = btn.getAttribute('data-bg');
+  if (mode === 'image' && !bgImageUrl){ $('bgImgInput').click(); return; }
+  applyBg(mode);
+});
+$('bgImgBtn').addEventListener('click', function(){ $('bgImgInput').click(); });
+$('bgImgInput').addEventListener('change', function(e){
+  setBgImage(e.target.files[0]); e.target.value = '';
+});
+$('camPresets').addEventListener('click', function(e){
+  var btn = e.target.closest('[data-cam]');
+  if (btn) applyCamPreset(btn.getAttribute('data-cam'));
+});
+$('zoom').addEventListener('input', function(e){ setZoom(Number(e.target.value)); });
+$('camReset').addEventListener('click', resetCam);
+/* floating star/ball decorations: hideable for a clean OBS capture.
+   They live inside studioSet, so chroma/image backgrounds already
+   hide them; this toggle covers the normal studio background. */
+function setStars(on){
+  S.starsOn = on;
+  floaters.forEach(function(f){ f.visible = on; });
+  $('starTgl').setAttribute('aria-pressed', String(on));
+  $('starTgl').textContent = on ? '☆ 星の飾り：表示中（Sキー）'
+                                : '☆ 星の飾り：非表示（Sキー）';
+}
+$('starTgl').addEventListener('click', function(){ setStars(!S.starsOn); });
+function toggleUi(){ document.body.classList.toggle('ui-hidden'); }
+$('hideUi').addEventListener('click', toggleUi);
+$('showUi').addEventListener('click', toggleUi);
+window.addEventListener('keydown', function(e){
+  if (e.key === 'h' || e.key === 'H') toggleUi();
+  if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) $('fullBtn').click();
+  if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey){
+    var tag = (e.target && e.target.tagName) || '';
+    if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA')
+      setStars(!S.starsOn);
+  }
+});
+$('fullBtn').addEventListener('click', function(){
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(function(){ toast('全画面にできませんでした'); });
+});
+
+/* camera drag / pinch / wheel */
+var pointers = new Map(), pinchDist = 0;
+var cvs = renderer.domElement;
+cvs.addEventListener('pointerdown', function(e){
+  cancelCamAnim();
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  cvs.setPointerCapture(e.pointerId);
+  if (pointers.size === 2){
+    var p = Array.from(pointers.values());
+    pinchDist = Math.hypot(p[0].x-p[1].x, p[0].y-p[1].y);
+  }
+});
+cvs.addEventListener('pointermove', function(e){
+  if (!pointers.has(e.pointerId)) return;
+  var prev = pointers.get(e.pointerId);
+  var dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1){
+    cam.az -= dx * 0.005;
+    cam.pol = Math.max(0.35, Math.min(2.6, cam.pol - dy * 0.005));
+  } else if (pointers.size === 2){
+    var p = Array.from(pointers.values());
+    var d = Math.hypot(p[0].x-p[1].x, p[0].y-p[1].y);
+    if (pinchDist > 0 && d > 0) setZoom(S.zoom * d / pinchDist);
+    pinchDist = d;
+  }
+});
+['pointerup','pointercancel'].forEach(function(ev){
+  cvs.addEventListener(ev, function(e){ pointers.delete(e.pointerId); });
+});
+cvs.addEventListener('wheel', function(e){
+  e.preventDefault();
+  setZoom(S.zoom * (e.deltaY > 0 ? 0.92 : 1.09));
+}, { passive: false });
+
+function resize(){
+  var w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  /* preset distances depend on the aspect (narrow screens pull back,
+     phones aim above the bottom panel), so a real aspect change —
+     rotation, window resize, OBS capture size — re-frames the current
+     preset, keeping the user's angle and zoom */
+  var a = w / Math.max(1, h);
+  if (cam.framedAspect && Math.abs(a / cam.framedAspect - 1) > 0.02){
+    var zoom = S.zoom, az = cam.az, pol = cam.pol;
+    applyCamPreset(S.camPreset, { instant: true });
+    S.zoom = zoom; cam.az = az; cam.pol = pol;
+    cam.dist = cam.baseDist * 100 / zoom;
+    syncCamUi();
+  }
+}
+window.addEventListener('resize', resize);
+resize();
+resetCam();
+
+/* ================= idle motion =================
+   待機モーション: まばたき / 呼吸 / 視線の移動 / 頭の傾き / 体の揺れ。
+   複数の周期の違う揺れを重ねて、機械的な繰り返しに見えないようにする。 */
+function wobble(t, seed){
+  return Math.sin(t*0.53 + seed) * 0.55
+       + Math.sin(t*0.97 + seed*1.7) * 0.30
+       + Math.sin(t*1.71 + seed*2.9) * 0.15;
+}
+var idle = {
+  gazeYaw: 0, gazePitch: 0,          // current look offset
+  gazeYawT: 0, gazePitchT: 0,        // target
+  nextGaze: 15.5,                    // time of next look-around
+  tilt: 0, tiltT: 0, nextTilt: 16,   // occasional head tilt (かしげ)
+  blinkPhase: -1, nextBlink: 16.5, blinkDur: 0.24, doubleBlink: false,
+  holdUntil: 14                      // opening pose held until this time
+};
+var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* Opening pose: for the first seconds after a model appears, keep the
+   eyes wide open and the gaze straight ahead (toward the camera), so
+   the first thing anyone sees — including a share thumbnail captured
+   right after opening — is never a mid-blink, downward glance. The
+   timers used to run from page load, so by the time the default model
+   finished loading the first blink/glance was already due and fired
+   the moment the model showed. Resetting them from when the model
+   becomes visible fixes that regardless of load time. Breathing and
+   sway keep running during the hold, so the model does not look
+   frozen; head/eye idle offsets then ease in over 1.5s. The hold is
+   long enough to cover a thumbnail capture that waits several
+   seconds for the page to settle (on a slow renderer a blink also
+   stretches out, since its phase advances per frame), and any
+   pointer/key interaction ends it early so normal use is unaffected. */
+function holdOpeningPose(){
+  var t = (typeof startTime === 'number')
+    ? performance.now() / 1000 - startTime : 0;
+  idle.gazeYaw = idle.gazePitch = 0;
+  idle.gazeYawT = idle.gazePitchT = 0;
+  idle.tilt = idle.tiltT = 0;
+  idle.blinkPhase = -1;
+  S.blink = 0;
+  idle.holdUntil = t + 14;
+  idle.nextGaze = t + 15.5;
+  idle.nextBlink = t + 16.5;
+  idle.nextTilt = t + 16;
+}
+function releaseOpeningPose(){
+  if (typeof startTime !== 'number') return;
+  var t = performance.now() / 1000 - startTime;
+  if (t >= idle.holdUntil) return;
+  idle.holdUntil = t;
+  idle.nextGaze = Math.min(idle.nextGaze, t + 1.2);
+  idle.nextBlink = Math.min(idle.nextBlink, t + 2.0);
+  idle.nextTilt = Math.min(idle.nextTilt, t + 2.5);
+}
+window.addEventListener('pointerdown', releaseOpeningPose);
+window.addEventListener('keydown', releaseOpeningPose);
+
+function updateIdle(t, dt, speaking){
+  var on = S.idleOn && !reduced;
+  var amp = on ? 1 : 0;
+
+  /* gaze: every few seconds, glance somewhere, hold, drift back */
+  if (t > idle.nextGaze){
+    if (Math.random() < 0.45){ idle.gazeYawT = 0; idle.gazePitchT = 0; }
+    else {
+      idle.gazeYawT = (Math.random()*2 - 1) * 0.34;
+      idle.gazePitchT = (Math.random()*2 - 1) * 0.16;
+    }
+    idle.nextGaze = t + 1.8 + Math.random()*4.2;
+  }
+  var ge = 1 - Math.exp(-dt * 3.2);
+  idle.gazeYaw += (idle.gazeYawT - idle.gazeYaw) * ge;
+  idle.gazePitch += (idle.gazePitchT - idle.gazePitch) * ge;
+
+  /* occasional head tilt */
+  if (t > idle.nextTilt){
+    idle.tiltT = Math.random() < 0.55 ? 0 : (Math.random()*2 - 1) * 0.13;
+    idle.nextTilt = t + 2.6 + Math.random()*4.5;
+  }
+  idle.tilt += (idle.tiltT - idle.tilt) * (1 - Math.exp(-dt * 2.2));
+
+  /* blink state machine; pinned open throughout the opening hold,
+     whatever the timers say */
+  if (t < idle.holdUntil){ idle.blinkPhase = -1; S.blink = 0; }
+  else if (S.blinkOn && idle.blinkPhase < 0 && t > idle.nextBlink){
+    idle.blinkPhase = 0;
+    idle.doubleBlink = Math.random() < 0.22;
+  }
+  if (idle.blinkPhase >= 0){
+    idle.blinkPhase += dt / idle.blinkDur;
+    var p = idle.blinkPhase;
+    if (p >= 1){
+      if (idle.doubleBlink){ idle.doubleBlink = false; idle.blinkPhase = 0; }
+      else {
+        idle.blinkPhase = -1;
+        idle.nextBlink = t + 1.9 + Math.random()*3.6;
+      }
+      S.blink = 0;
+    } else {
+      /* blink strength slider: scale the whole close, so narrow-eyed
+         models can blink partway (e.g. 60%) instead of fully shut;
+         up to 110% for models whose blink morph under-closes */
+      S.blink = Math.sin(Math.min(1, p) * Math.PI);
+      S.blink = Math.pow(S.blink, 0.75) * (S.blinkAmt / 100);
+    }
+  } else S.blink = 0;
+
+  var breath = Math.sin(t * 1.35) ;                 // ~4.6s cycle
+  var breath2 = Math.sin(t * 1.35 - 0.7);
+  var sway = wobble(t * 0.42, 4.1);                  // weight shift
+  var nod = speaking * 0.028 * Math.sin(t * 7.3) + speaking * S.mouth * 0.02;
+
+  /* gaze size slider: 100% = the original amplitude (eye yaw up to
+     ~0.27 rad, which read as too much); default 35% keeps glances
+     small. Scales the eyes and the head's follow-through together,
+     leaving breathing/tilt/nod untouched. 0% = gaze held still. */
+  var gazeScale = S.gaze / 100;
+  /* opening hold (see holdOpeningPose): head/eye idle offsets stay at
+     zero — eyes open, gaze straight ahead — then ease in, so the
+     model does not snap from the opening pose into idle motion */
+  var intro = 1;
+  if (t < idle.holdUntil) intro = 0;
+  else if (t < idle.holdUntil + 1.5){
+    var ip = (t - idle.holdUntil) / 1.5;
+    intro = ip * ip * (3 - 2 * ip);
+  }
+  return {
+    amp: amp,
+    headYaw:   amp * intro * (idle.gazeYaw * 0.55 * gazeScale + wobble(t*0.5, 1.3) * 0.045),
+    headPitch: amp * intro * (idle.gazePitch * 0.6 * gazeScale + wobble(t*0.44, 7.9) * 0.032 + breath2 * 0.008) + nod,
+    headRoll:  amp * intro * (idle.tilt + wobble(t*0.38, 2.6) * 0.028),
+    eyeYaw:    amp * intro * idle.gazeYaw * 0.8 * gazeScale,
+    eyePitch:  amp * intro * idle.gazePitch * 0.8 * gazeScale,
+    spinePitch: amp * (breath * 0.014 + wobble(t*0.36, 5.2) * 0.010),
+    spineRoll:  amp * (sway * 0.020),
+    spineYaw:   amp * (wobble(t*0.3, 9.4) * 0.016),
+    bobY:       amp * (breath * 0.006),
+    swayX:      amp * (sway * 0.012),
+    breath: breath, sway: sway
+  };
+}
+
+var tmpEuler = new THREE.Euler();
+var tmpQ = new THREE.Quaternion();
+function poseBone(name, pitch, yaw, roll){
+  var b = bones[name];
+  if (!b) return;
+  tmpEuler.set(pitch, yaw, roll, 'YXZ');
+  tmpQ.setFromEuler(tmpEuler);
+  b.node.quaternion.copy(b.baseQ).multiply(tmpQ);
+}
+
+/* lower T-pose arms to a relaxed stance (world-space correction) */
+function aimBone(boneName, childName, desired){
+  var b = bones[boneName], c = bones[childName];
+  if (!b || !c) return;
+  scene.updateMatrixWorld(true);
+  var p1 = b.node.getWorldPosition(new THREE.Vector3());
+  var p2 = c.node.getWorldPosition(new THREE.Vector3());
+  var dir = p2.sub(p1).normalize();
+  if (Math.abs(dir.y) > 0.6) return; /* already posed down/up: leave it */
+  var sign = dir.x >= 0 ? 1 : -1;
+  var want = new THREE.Vector3(desired.x * sign, desired.y, desired.z).normalize();
+  var q = new THREE.Quaternion().setFromUnitVectors(dir, want);
+  var worldQ = b.node.getWorldQuaternion(new THREE.Quaternion());
+  var parentQ = b.node.parent
+    ? b.node.parent.getWorldQuaternion(new THREE.Quaternion())
+    : new THREE.Quaternion();
+  var newWorld = q.multiply(worldQ);
+  b.node.quaternion.copy(parentQ.invert().multiply(newWorld));
+}
+function poseArmsDown(){
+  aimBone('leftUpperArm', 'leftLowerArm', { x: 0.30, y: -1, z: 0.07 });
+  aimBone('rightUpperArm', 'rightLowerArm', { x: 0.30, y: -1, z: 0.07 });
+  aimBone('leftLowerArm', 'leftHand', { x: 0.16, y: -1, z: 0.38 });
+  aimBone('rightLowerArm', 'rightHand', { x: 0.16, y: -1, z: 0.38 });
+  Object.keys(bones).forEach(function(k){
+    bones[k].baseQ = bones[k].node.quaternion.clone();
+  });
+}
+
+/* ================= main loop ================= */
+var startTime = performance.now() / 1000, lastTime = startTime;
+var meterFill = $('meterFill'), mouthPct = $('mouthPct'), vowelLbl = $('vowelLbl');
+var frame = 0;
+
+function animate(){
+  requestAnimationFrame(animate);
+  var now = performance.now() / 1000;
+  /* dt (capped) drives idle motion / spring bones, which would jump
+     or destabilize on a long frame. dtRaw is the real elapsed time
+     and drives the lip sync: on a slow machine the capped dt made
+     the mouth and the vowel estimation run in slow motion, lagging
+     a whole syllable behind the audio and blending every vowel
+     together, so the mouth shape barely changed. */
+  var dtRaw = Math.min(now - lastTime, 0.25);
+  var dt = Math.min(dtRaw, 0.05);
+  lastTime = now;
+  var t = now - startTime;
+  frame++;
+
+  /* --- mouth from audio --- */
+  var audioTarget = readAudio(dtRaw) * (S.gain / 100);
+  var manualTarget = S.manual / 100;
+  S.manualMode = manualTarget > audioTarget && manualTarget > 0.02;
+  var target = Math.max(audioTarget, manualTarget);
+  var sm = S.smooth / 100;                       // 0..1
+  var attack = 1 - Math.exp(-dtRaw * (26 - sm*17)); // fast open
+  var release = 1 - Math.exp(-dtRaw * (15 - sm*10));// slightly slower close
+  S.mouth += (target - S.mouth) * (target > S.mouth ? attack : release);
+  if (S.mouth < 0.001 && target === 0) S.mouth = 0;
+  var speaking = Math.min(1, S.mouth * 1.6);
+
+  /* idle motion gets the real elapsed time (dtRaw), not the capped
+     dt: on a slow renderer the cap stretched a 0.24s blink over
+     seconds of wall time, so the eyes spent much of the time closed
+     and any screenshot was likely to catch them shut. Spring bones
+     below still get the capped dt for stability. */
+  var id = updateIdle(t, dtRaw, speaking);
+
+  var emoRate = 1 - Math.exp(-dtRaw * 7);
+  exprKeyList.forEach(function(item){
+    var cur = emotionWeights[item.name] || 0;
+    var goal = (item.name === emotionTarget) ? 1 : 0;
+    emotionWeights[item.name] = cur + (goal - cur) * emoRate;
+  });
+
+  /* --- apply to VRM --- */
+  if (vrmRoot && modelKind !== 'demo'){
+    var m = Math.min(1.25, S.mouth);
+    var vals = { blink: S.blink, blinkleft: S.blink, blinkright: S.blink };
+    var emoScale = 1 - Math.min(1, S.mouth) * 0.55;  // lip sync wins over emotion mouth
+    Object.keys(emotionWeights).forEach(function(name){
+      if (name !== 'neutral' && emotionWeights[name] > 0.003)
+        vals[name] = Math.max(vals[name] || 0, emotionWeights[name] * emoScale);
+    });
+    if (S.vowelOn && !S.manualMode && m > 0.02){
+      /* distribute over aa/ih/ou/ee/oh by estimated vowel weights;
+         a vowel the model does not have folds into aa */
+      var weights = {};
+      VOWELS.forEach(function(v){ weights[v.name] = S.vowels[v.name]; });
+      VOWELS.forEach(function(v){
+        if (v.name !== 'aa' && !expressions[v.name]){
+          weights.aa += weights[v.name];
+          weights[v.name] = 0;
+        }
+      });
+      if (!expressions.aa && weights.aa > 0){
+        var avail = VOWELS.filter(function(v){ return v.name !== 'aa' && expressions[v.name]; });
+        if (avail.length){
+          var rest = avail.reduce(function(s, v){ return s + weights[v.name]; }, 0);
+          avail.forEach(function(v){
+            weights[v.name] += weights.aa * (rest > 0.001 ? weights[v.name] / rest : 1 / avail.length);
+          });
+          weights.aa = 0;
+        }
+      }
+      var maxW = Math.max.apply(null, VOWELS.map(function(v){ return weights[v.name]; })) || 1;
+      VOWELS.forEach(function(v){
+        if (weights[v.name] > 0.01)
+          vals[v.name] = m * v.open * Math.pow(weights[v.name] / maxW, 1.15);
+      });
+    } else {
+      vals.aa = m;
+    }
+    updateMotion(dt, vals, speaking);
+    applyExpressions(vals);
+
+    poseBone('hips', 0, id.spineYaw * 0.5, id.spineRoll * 0.6);
+    poseBone('spine', id.spinePitch, id.spineYaw, id.spineRoll);
+    poseBone('chest', id.spinePitch * 0.7, id.spineYaw * 0.6, id.spineRoll * 0.7);
+    poseBone('neck', id.headPitch * 0.45, id.headYaw * 0.45, id.headRoll * 0.5);
+    poseBone('head', id.headPitch, id.headYaw, id.headRoll);
+    poseBone('leftEye', id.eyePitch, id.eyeYaw, 0);
+    poseBone('rightEye', id.eyePitch, id.eyeYaw, 0);
+    var armSway = id.amp * (id.breath * 0.016 + id.sway * 0.010);
+    poseBone('leftUpperArm', armSway, 0, armSway * 0.8);
+    poseBone('rightUpperArm', armSway, 0, -armSway * 0.8);
+    poseBone('leftShoulder', id.amp * id.breath * 0.012, 0, 0);
+    poseBone('rightShoulder', id.amp * id.breath * 0.012, 0, 0);
+    applyMotionBones();
+    vrmRoot.position.y = id.bobY * (1 - vrma.weight) * 2.2;
+    vrmRoot.position.x = id.swayX * 1.6;
+    /* three-vrm components: node constraints (twist bones), spring bones
+       (hair/skirt physics) and MToon material updates (UV animation).
+       Expression/humanoid updates are intentionally not called: this tool
+       drives morphs and raw bones itself. */
+    if (currentVrm){
+      if (currentVrm.nodeConstraintManager) currentVrm.nodeConstraintManager.update();
+      if (currentVrm.springBoneManager) currentVrm.springBoneManager.update(dt);
+      if (currentVrm.materials) currentVrm.materials.forEach(function(mat){
+        if (mat.update) mat.update(dt);
+      });
+    }
+  }
+
+  /* --- apply to demo penguin --- */
+  if (demo.visible){
+    var dm = Math.min(1, S.mouth);
+    var ew = function(n){ return emotionWeights[n] || 0; };
+    var eyeScale = Math.max(0.08, 1 - S.blink);
+    eyeScale *= 1 - ew('happy') * 0.62 - ew('relaxed') * 0.45 - ew('sad') * 0.25;
+    eyeScale *= 1 + ew('surprised') * 0.55;
+    demoParts.eyeL.rotation.z =  ew('angry') * 0.55 + ew('sad') * -0.4;
+    demoParts.eyeR.rotation.z = -ew('angry') * 0.55 + ew('sad') * 0.4;
+    var blushS = 1 + ew('happy') * 0.7 + ew('relaxed') * 0.45 - ew('angry') * 0.8 - ew('sad') * 0.6;
+    demoParts.blushL.scale.set(1.25 * blushS, 0.62 * blushS, 0.35);
+    demoParts.blushR.scale.set(1.25 * blushS, 0.62 * blushS, 0.35);
+    dm = Math.max(dm, ew('surprised') * 0.55);
+    demoParts.beakPivot.rotation.x = dm * 0.62;
+    demoParts.mouthIn.scale.set(1.15, 0.25 + dm * 1.05, 0.6);
+    demoParts.eyeL.scale.y = 1.25 * eyeScale;
+    demoParts.eyeR.scale.y = 1.25 * eyeScale;
+    var pupilX = id.eyeYaw * 0.055, pupilY = -id.eyePitch * 0.05;
+    demoParts.eyeL.position.x = -0.165 + pupilX;
+    demoParts.eyeR.position.x =  0.165 + pupilX;
+    demoParts.eyeL.position.y = 1.13 + pupilY;
+    demoParts.eyeR.position.y = 1.13 + pupilY;
+    demoParts.hiL.position.x = -0.165 + 0.018 + pupilX;
+    demoParts.hiR.position.x =  0.165 + 0.018 + pupilX;
+    demoParts.hiL.visible = demoParts.hiR.visible = S.blink < 0.6;
+
+    demo.rotation.y = id.headYaw * 0.85;
+    demo.rotation.x = id.headPitch * 0.7 + ew('sad') * 0.10 - ew('surprised') * 0.06;
+    demo.rotation.z = id.headRoll * 0.8 + id.spineRoll * 0.7;
+    demo.position.y = id.bobY * 2.6 + speaking * 0.008 * Math.abs(Math.sin(t*7.3))
+      + ew('happy') * 0.02 * Math.abs(Math.sin(t * 3.4));
+    demo.position.x = id.swayX * 1.8;
+    var br = 1 + id.amp * id.breath * 0.012;
+    demoParts.body.scale.set(br, 1.14 * (2 - br), 0.92 * br);
+    var flap = id.amp * (0.05 * Math.sin(t*1.35 - 0.5)) + speaking * 0.16 * Math.sin(t*9.0);
+    demoParts.wingL.rotation.z = -0.5 - flap;
+    demoParts.wingR.rotation.z =  0.5 + flap;
+  }
+
+  /* floating stars */
+  if (studioSet.visible && !reduced){
+    for (var i = 0; i < floaters.length; i++){
+      var f = floaters[i];
+      f.position.y = f.userData.y0 + Math.sin(t * f.userData.sp + f.userData.ph) * 0.09;
+      f.rotation.y += dt * 0.6;
+      f.rotation.z += dt * 0.25;
+    }
+  }
+
+  /* meter (throttle DOM writes) */
+  if (frame % 2 === 0){
+    meterFill.style.width = meterPct(S.level) + '%';
+    mouthPct.textContent = '口 ' + Math.round(Math.min(1, S.mouth) * 100) + '%';
+    var kana = '―';
+    if (S.vowelOn && S.mouth > 0.06){
+      var cur = VOWELS.filter(function(v){ return v.name === S.vowelName; })[0];
+      if (cur) kana = cur.kana;
+    }
+    var lbl = '母音 ' + kana;
+    if (vowelLbl.textContent !== lbl) vowelLbl.textContent = lbl;
+  }
+
+  updateCamAnim(now);
+  applyCam();
+  renderer.render(scene, camera);
+}
+setStatus(null, '未接続');
+animate();
+loadDefaultModel();
+}
+function boot(){
+  var sc = document.createElement('script');
+  sc.src = 'assets/three-vrm.min.js';
+  sc.onload = function(){
+    try { start(); }
+    catch (err) {
+      var e = document.getElementById('errbox');
+      e.style.display = 'block';
+      e.textContent = '初期化に失敗しました: ' + err.message;
+    }
+  };
+  sc.onerror = function(){
+    var e = document.getElementById('errbox');
+    e.style.display = 'block';
+    e.textContent = '3Dライブラリを読み込めませんでした。再読み込みしてください。';
+  };
+  document.head.appendChild(sc);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+</script>
+</body>
+</html>
