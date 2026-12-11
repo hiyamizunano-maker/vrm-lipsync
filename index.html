@@ -1208,12 +1208,12 @@ function loadVRM(file, opts){
   });
 }
 
-/* Bundled default model (assets/default.vrm): shown as soon as the
+/* Bundled default model (default.vrm): shown as soon as the
    page opens, so the tool is usable without picking a file first.
    Picking/dropping another VRM replaces it as before. */
 function loadDefaultModel(){
   var seqAtStart = loadSeq;
-  fetch('assets/default.vrm').then(function(res){
+  fetch('default.vrm').then(function(res){
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.blob();
   }).then(function(blob){
